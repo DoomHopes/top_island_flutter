@@ -163,6 +163,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
     await tester.pumpAndSettle();
     expect(root.shellController.isExpanded, isFalse);
+    // Когда ничего не проигрывается, в свёрнутой пилюле выводится только время (без 'Top Island').
+    expect(find.text('Top Island'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

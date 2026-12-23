@@ -76,7 +76,8 @@ class _IslandShellPageState extends State<IslandShellPage> {
               final hasActiveCounter = root.timerController.session.isActive ||
                   root.stopwatchController.session.isRunning ||
                   root.stopwatchController.session.hasElapsed;
-              final hasTrack = root.mediaController.track.hasTrack;
+              final track = root.mediaController.track;
+              final isPlayingTrack = track.hasTrack && track.isPlaying;
               final banner = shell.activeBanner;
 
               const double expandedWidth = 510;
@@ -84,8 +85,11 @@ class _IslandShellPageState extends State<IslandShellPage> {
               final bool isIncomingCall = banner is IncomingCallBanner;
               final double bannerWidth = isIncomingCall ? 376 : 288;
               final double bannerHeight = isIncomingCall ? 70 : 46;
-              final double collapsedWidth =
-                  (hasTrack || hasActiveCounter) ? 316 : 244;
+              final double collapsedWidth = isPlayingTrack
+                  ? 316
+                  : (hasActiveCounter
+                      ? 196
+                      : (settings.use24HourClock ? 104 : 128));
               const double collapsedHeight = 38;
 
               final double targetWidth;

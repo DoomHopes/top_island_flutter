@@ -31,6 +31,28 @@ class CollapsedPillView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isPlayingTrack = track.hasTrack && track.isPlaying;
+    final hasActiveCounter = timerSession.isActive ||
+        stopwatchSession.isRunning ||
+        stopwatchSession.hasElapsed;
+
+    // Если ничего не проигрывается — показываем только время (или таймер + время).
+    if (!isPlayingTrack) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Center(
+          child: _RightClockCluster(
+            palette: palette,
+            now: now,
+            use24HourClock: use24HourClock,
+            timerSession: timerSession,
+            stopwatchSession: stopwatchSession,
+            centeredCompact: !hasActiveCounter,
+          ),
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Row(
@@ -186,6 +208,7 @@ class _RightClockCluster extends StatelessWidget {
     required this.use24HourClock,
     required this.timerSession,
     required this.stopwatchSession,
+    this.centeredCompact = false,
   });
 
   final IslandPalette palette;
@@ -193,6 +216,7 @@ class _RightClockCluster extends StatelessWidget {
   final bool use24HourClock;
   final TimerSession timerSession;
   final StopwatchSession stopwatchSession;
+  final bool centeredCompact;
 
   @override
   Widget build(BuildContext context) {
@@ -223,8 +247,9 @@ class _RightClockCluster extends StatelessWidget {
           _formatTime(now, use24HourClock),
           style: TextStyle(
             color: palette.textPrimary,
-            fontSize: 13,
+            fontSize: centeredCompact ? 13.5 : 13,
             fontWeight: FontWeight.w700,
+            letterSpacing: centeredCompact ? 0.3 : 0,
             fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
           ),
         ),
