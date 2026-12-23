@@ -31,8 +31,16 @@ target_link_libraries(${BINARY_NAME} PRIVATE
   "shell32.lib"
   "winmm.lib"
   "psapi.lib"
+  "comdlg32.lib"
   "windowsapp.lib"
 )
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+
+# Копируем встроенные звуки уведомлений и звонков рядом с собранным .exe.
+add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/sounds"
+    "$<TARGET_FILE_DIR:${BINARY_NAME}>/sounds"
+)
 
 add_dependencies(${BINARY_NAME} flutter_assemble)

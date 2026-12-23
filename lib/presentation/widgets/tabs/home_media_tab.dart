@@ -14,6 +14,9 @@ class HomeMediaTab extends StatelessWidget {
     required this.use24HourClock,
     required this.track,
     required this.messengerWindows,
+    required this.useSystemUnreadCounts,
+    required this.telegramUnreadCount,
+    required this.discordUnreadCount,
     required this.onCommand,
     required this.onOpenMessenger,
   });
@@ -23,6 +26,9 @@ class HomeMediaTab extends StatelessWidget {
   final bool use24HourClock;
   final MediaTrack track;
   final List<MessengerWindowState> messengerWindows;
+  final bool useSystemUnreadCounts;
+  final int telegramUnreadCount;
+  final int discordUnreadCount;
   final ValueChanged<MediaCommand> onCommand;
   final void Function(MessengerKind kind, int? hwnd) onOpenMessenger;
 
@@ -47,6 +53,9 @@ class HomeMediaTab extends StatelessWidget {
           _MessengerQuickStrip(
             palette: palette,
             windows: messengerWindows,
+            useSystemUnreadCounts: useSystemUnreadCounts,
+            telegramUnreadCount: telegramUnreadCount,
+            discordUnreadCount: discordUnreadCount,
             onOpenMessenger: onOpenMessenger,
           ),
         ],
@@ -324,11 +333,17 @@ class _MessengerQuickStrip extends StatelessWidget {
   const _MessengerQuickStrip({
     required this.palette,
     required this.windows,
+    required this.useSystemUnreadCounts,
+    required this.telegramUnreadCount,
+    required this.discordUnreadCount,
     required this.onOpenMessenger,
   });
 
   final IslandPalette palette;
   final List<MessengerWindowState> windows;
+  final bool useSystemUnreadCounts;
+  final int telegramUnreadCount;
+  final int discordUnreadCount;
   final void Function(MessengerKind kind, int? hwnd) onOpenMessenger;
 
   @override
@@ -345,6 +360,7 @@ class _MessengerQuickStrip extends StatelessWidget {
             color: const Color(0xFF2AABEE),
             icon: Icons.send_rounded,
             state: telegram,
+            unreadOverride: useSystemUnreadCounts ? telegramUnreadCount : null,
             onTap: () => onOpenMessenger(
               MessengerKind.telegram,
               telegram?.hwnd,
@@ -359,6 +375,7 @@ class _MessengerQuickStrip extends StatelessWidget {
             color: const Color(0xFF5865F2),
             icon: Icons.forum_rounded,
             state: discord,
+            unreadOverride: useSystemUnreadCounts ? discordUnreadCount : null,
             onTap: () => onOpenMessenger(
               MessengerKind.discord,
               discord?.hwnd,
@@ -384,6 +401,7 @@ class _MessengerStatusPill extends StatelessWidget {
     required this.color,
     required this.icon,
     required this.state,
+    required this.unreadOverride,
     required this.onTap,
   });
 
@@ -392,14 +410,15 @@ class _MessengerStatusPill extends StatelessWidget {
   final Color color;
   final IconData icon;
   final MessengerWindowState? state;
+  final int? unreadOverride;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final unread = state?.unreadCount ?? 0;
-    final statusText = state == null
-        ? 'Не запущен'
-        : (unread > 0 ? 'Новых: $unread' : 'Нет новых');
+    final unread = unreadOverride ?? (state?.unreadCount ?? 0);
+    final statusText = unread > 0
+        ? 'Новых: $unread'
+        : (state == null ? 'Открыть' : 'Нет новых');
 
     return Material(
       color: palette.surface,

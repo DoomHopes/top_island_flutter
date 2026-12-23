@@ -9,6 +9,7 @@ import '../../data/repositories/windows_dnd_repository.dart';
 import '../../data/repositories/windows_fullscreen_detector_repository.dart';
 import '../../data/repositories/windows_media_repository.dart';
 import '../../data/repositories/windows_messenger_monitor_repository.dart';
+import '../../data/repositories/windows_sound_repository.dart';
 import '../../data/repositories/windows_startup_repository.dart';
 import '../../data/repositories/windows_system_notification_repository.dart';
 import '../../data/repositories/windows_window_control_repository.dart';
@@ -49,6 +50,7 @@ final class AppCompositionRoot {
     final settingsRepo = LocalSettingsRepository(storage);
     final dndRepo = WindowsDndRepository(native);
     final startupRepo = WindowsStartupRepository(native);
+    final soundRepo = WindowsSoundRepository(native);
     final notesRepo = LocalNotesRepository(storage);
     final systemNotifRepo = WindowsSystemNotificationRepository(native);
     final mediaRepo = WindowsMediaRepository(native);
@@ -64,6 +66,7 @@ final class AppCompositionRoot {
       settingsRepository: settingsRepo,
       dndRepository: dndRepo,
       startupRepository: startupRepo,
+      soundRepository: soundRepo,
     );
 
     late final IslandShellController shellController;
@@ -72,6 +75,7 @@ final class AppCompositionRoot {
       fullscreenDetectorRepository: fullscreenRepo,
       isAutoHideEnabled: () => settingsController.settings.autoHideInFullscreen,
       isDoNotDisturbEnabled: () => settingsController.settings.doNotDisturb,
+      onStopRingtone: () => unawaited(soundRepo.stop()),
     );
 
     final mediaController = MediaController(mediaRepo);
@@ -83,6 +87,7 @@ final class AppCompositionRoot {
     final notesController = NotesController(repository: notesRepo);
     final notificationsController = NotificationsController(
       repository: systemNotifRepo,
+      soundRepository: soundRepo,
       shouldRemoveFromActionCenter: () =>
           settingsController.settings.suppressWindowsActionCenter,
       onlyMessengers: () =>
@@ -90,7 +95,13 @@ final class AppCompositionRoot {
       isBannerAllowed: () =>
           settingsController.settings.messengerAlertsEnabled &&
           !settingsController.settings.doNotDisturb,
+      isSoundAllowed: () =>
+          settingsController.settings.soundsEnabled &&
+          !settingsController.settings.doNotDisturb,
+      getMutedSenders: () => settingsController.settings.mutedSenders,
+      getCustomSoundPath: settingsController.customSoundPathFor,
       onNewNotification: shellController.showSystemNotification,
+      onIncomingCall: shellController.showIncomingCall,
     );
     final screenTimeController = ScreenTimeController(
       repository: screenTimeRepo,
@@ -100,7 +111,11 @@ final class AppCompositionRoot {
       isAlertsAllowed: () =>
           settingsController.settings.messengerAlertsEnabled &&
           !settingsController.settings.doNotDisturb,
+      isSystemListenerActive: () =>
+          notificationsController.isSystemListenerActive,
       onNewAlert: shellController.showMessengerAlert,
+      onCallWindowDetected: (kind, title) => notificationsController
+          .reportWindowIncomingCall(kind: kind, windowTitle: title),
     );
 
     return AppCompositionRoot._(

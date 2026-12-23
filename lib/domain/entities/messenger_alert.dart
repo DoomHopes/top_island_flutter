@@ -14,6 +14,7 @@ final class MessengerWindowState {
     required this.hwnd,
     required this.windowTitle,
     required this.unreadCount,
+    this.isCallWindow = false,
   });
 
   /// Тип мессенджера.
@@ -27,6 +28,9 @@ final class MessengerWindowState {
 
   /// Количество непрочитанных сообщений (0, если нет).
   final int unreadCount;
+
+  /// Признак отдельного всплывающего окна звонка (например, Telegram Call).
+  final bool isCallWindow;
 }
 
 /// Событие оповещения о новых сообщениях в мессенджере.

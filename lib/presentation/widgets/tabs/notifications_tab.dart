@@ -14,6 +14,7 @@ class NotificationsTab extends StatelessWidget {
     required this.suppressWindowsActionCenter,
     required this.onOpenMessenger,
     required this.onDismissNotification,
+    required this.onMuteSender,
     required this.onClearAll,
     required this.onRefreshAccess,
     required this.onOpenSystemSettings,
@@ -25,6 +26,7 @@ class NotificationsTab extends StatelessWidget {
   final bool suppressWindowsActionCenter;
   final ValueChanged<MessengerKind> onOpenMessenger;
   final ValueChanged<int> onDismissNotification;
+  final ValueChanged<String> onMuteSender;
   final VoidCallback onClearAll;
   final VoidCallback onRefreshAccess;
   final VoidCallback onOpenSystemSettings;
@@ -53,6 +55,7 @@ class NotificationsTab extends StatelessWidget {
                   notifications: notifications,
                   onOpenMessenger: onOpenMessenger,
                   onDismissNotification: onDismissNotification,
+                  onMuteSender: onMuteSender,
                 ),
               NotificationAccessNeedsMsix() => _AccessInfoBanner(
                   palette: palette,
@@ -148,12 +151,14 @@ class _NotificationsFeed extends StatelessWidget {
     required this.notifications,
     required this.onOpenMessenger,
     required this.onDismissNotification,
+    required this.onMuteSender,
   });
 
   final IslandPalette palette;
   final List<SystemNotification> notifications;
   final ValueChanged<MessengerKind> onOpenMessenger;
   final ValueChanged<int> onDismissNotification;
+  final ValueChanged<String> onMuteSender;
 
   @override
   Widget build(BuildContext context) {
@@ -191,6 +196,10 @@ class _NotificationsFeed extends StatelessWidget {
             onTap: item.messengerKind != null
                 ? () => onOpenMessenger(item.messengerKind!)
                 : null,
+            onMute: () {
+              onMuteSender(item.title);
+              onDismissNotification(item.id);
+            },
             onDismiss: () => onDismissNotification(item.id),
           ),
         );
@@ -204,12 +213,14 @@ class _NotificationCard extends StatelessWidget {
     required this.palette,
     required this.item,
     required this.onTap,
+    required this.onMute,
     required this.onDismiss,
   });
 
   final IslandPalette palette;
   final SystemNotification item;
   final VoidCallback? onTap;
+  final VoidCallback onMute;
   final VoidCallback onDismiss;
 
   @override
@@ -284,6 +295,21 @@ class _NotificationCard extends StatelessWidget {
                       ),
                     ],
                   ],
+                ),
+              ),
+              Tooltip(
+                message: 'Замьютить «${item.title}» в Top Island',
+                child: IconButton(
+                  onPressed: onMute,
+                  icon: Icon(
+                    Icons.notifications_off_outlined,
+                    size: 14,
+                    color: palette.textMuted,
+                  ),
+                  constraints:
+                      const BoxConstraints.tightFor(width: 24, height: 24),
+                  padding: EdgeInsets.zero,
+                  splashRadius: 12,
                 ),
               ),
               IconButton(

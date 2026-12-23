@@ -2,9 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../domain/entities/island_settings.dart';
 import '../../../domain/entities/island_theme_config.dart';
+import '../../../domain/entities/sound_effect_kind.dart';
 import '../../theme/island_theme_presets.dart';
 
-/// Вкладка выбора тем оформления, цветов, формы и системных параметров острова.
+/// Вкладка выбора тем оформления, цветов, звуков, формы и системных параметров острова.
 class ThemesSettingsTab extends StatelessWidget {
   const ThemesSettingsTab({
     super.key,
@@ -20,6 +21,11 @@ class ThemesSettingsTab extends StatelessWidget {
     required this.onRunOnStartupChanged,
     required this.onSuppressActionCenterChanged,
     required this.onOnlyMessengerNotificationsChanged,
+    required this.onSoundsEnabledChanged,
+    required this.onPickSound,
+    required this.onResetSound,
+    required this.onTestSound,
+    required this.onClearMutedSenders,
   });
 
   final IslandPalette palette;
@@ -34,6 +40,11 @@ class ThemesSettingsTab extends StatelessWidget {
   final ValueChanged<bool> onRunOnStartupChanged;
   final ValueChanged<bool> onSuppressActionCenterChanged;
   final ValueChanged<bool> onOnlyMessengerNotificationsChanged;
+  final ValueChanged<bool> onSoundsEnabledChanged;
+  final ValueChanged<SoundEffectKind> onPickSound;
+  final ValueChanged<SoundEffectKind> onResetSound;
+  final ValueChanged<SoundEffectKind> onTestSound;
+  final VoidCallback onClearMutedSenders;
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +172,63 @@ class ThemesSettingsTab extends StatelessWidget {
             value: settings.onlyMessengerNotifications,
             onChanged: onOnlyMessengerNotificationsChanged,
           ),
+          _SettingsToggleRow(
+            palette: palette,
+            label: 'Звуки уведомлений и звонков',
+            value: settings.soundsEnabled,
+            onChanged: onSoundsEnabledChanged,
+          ),
+          if (settings.soundsEnabled) ...<Widget>[
+            const SizedBox(height: 6),
+            _SectionLabel(palette: palette, text: 'Звуки (.wav)'),
+            const SizedBox(height: 4),
+            _SoundPickerRow(
+              palette: palette,
+              label: 'Telegram',
+              customPath: settings.telegramSoundPath,
+              onTest: () => onTestSound(SoundEffectKind.telegramMessage),
+              onPick: () => onPickSound(SoundEffectKind.telegramMessage),
+              onReset: () => onResetSound(SoundEffectKind.telegramMessage),
+            ),
+            _SoundPickerRow(
+              palette: palette,
+              label: 'Discord',
+              customPath: settings.discordSoundPath,
+              onTest: () => onTestSound(SoundEffectKind.discordMessage),
+              onPick: () => onPickSound(SoundEffectKind.discordMessage),
+              onReset: () => onResetSound(SoundEffectKind.discordMessage),
+            ),
+            _SoundPickerRow(
+              palette: palette,
+              label: 'Звонок',
+              customPath: settings.callSoundPath,
+              onTest: () => onTestSound(SoundEffectKind.incomingCall),
+              onPick: () => onPickSound(SoundEffectKind.incomingCall),
+              onReset: () => onResetSound(SoundEffectKind.incomingCall),
+            ),
+          ],
+          if (settings.mutedSenders.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    'Заглушено чатов в острове: ${settings.mutedSenders.length}',
+                    style: TextStyle(color: palette.textSecondary, fontSize: 11),
+                  ),
+                ),
+                TextButton(
+                  onPressed: onClearMutedSenders,
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.accent,
+                    minimumSize: const Size(0, 24),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('Сбросить', style: TextStyle(fontSize: 11)),
+                ),
+              ],
+            ),
+          ],
           _SettingsToggleRow(
             palette: palette,
             label: '24-часовой формат часов',
@@ -357,5 +425,93 @@ class _SettingsToggleRow extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _SoundPickerRow extends StatelessWidget {
+  const _SoundPickerRow({
+    required this.palette,
+    required this.label,
+    required this.customPath,
+    required this.onTest,
+    required this.onPick,
+    required this.onReset,
+  });
+
+  final IslandPalette palette;
+  final String label;
+  final String? customPath;
+  final VoidCallback onTest;
+  final VoidCallback onPick;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final fileName = _extractFileName(customPath);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: 66,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: palette.textPrimary,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              fileName ?? 'Встроенный',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: palette.textMuted, fontSize: 11),
+            ),
+          ),
+          IconButton(
+            onPressed: onTest,
+            tooltip: 'Прослушать',
+            icon: Icon(Icons.play_arrow_rounded, size: 15, color: palette.accent),
+            constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+            padding: EdgeInsets.zero,
+            splashRadius: 12,
+          ),
+          IconButton(
+            onPressed: onPick,
+            tooltip: 'Выбрать свой .wav',
+            icon: Icon(
+              Icons.folder_open_rounded,
+              size: 14,
+              color: palette.textSecondary,
+            ),
+            constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+            padding: EdgeInsets.zero,
+            splashRadius: 12,
+          ),
+          if (customPath != null)
+            IconButton(
+              onPressed: onReset,
+              tooltip: 'Вернуть встроенный звук',
+              icon: Icon(
+                Icons.refresh_rounded,
+                size: 14,
+                color: palette.textMuted,
+              ),
+              constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+              padding: EdgeInsets.zero,
+              splashRadius: 12,
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String? _extractFileName(String? path) {
+    if (path == null || path.trim().isEmpty) return null;
+    final parts = path.split(RegExp(r'[/\\]'));
+    return parts.isEmpty ? path : parts.last;
   }
 }

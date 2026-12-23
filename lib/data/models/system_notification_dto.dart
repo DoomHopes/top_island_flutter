@@ -43,6 +43,9 @@ abstract final class SystemNotificationDto {
         'discord' => MessengerKind.discord,
         _ => null,
       };
+      final isIncomingCall = item['isIncomingCall'] is bool
+          ? item['isIncomingCall']! as bool
+          : false;
 
       result.add(
         SystemNotification(
@@ -53,6 +56,7 @@ abstract final class SystemNotificationDto {
           body: body,
           receivedAt: receivedAt,
           messengerKind: messengerKind,
+          isIncomingCall: isIncomingCall,
         ),
       );
     }

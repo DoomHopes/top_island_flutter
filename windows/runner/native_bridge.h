@@ -49,6 +49,10 @@ class NativeBridge {
   flutter::EncodableValue PollMessengerWindows();
   bool FocusWindowByHandle(int64_t hwnd_value);
   bool OpenOrFocusApp(const std::string& kind, int64_t hwnd_value);
+  bool PlaySoundEffect(const std::string& kind, const std::string& custom_path,
+                       bool loop);
+  void StopSound();
+  std::string PickWavFile();
   bool TrySetSystemDnd(bool enabled);
   bool IsRunOnStartupEnabled();
   bool SetRunOnStartup(bool enabled);

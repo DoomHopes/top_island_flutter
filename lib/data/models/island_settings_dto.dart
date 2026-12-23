@@ -55,7 +55,29 @@ abstract final class IslandSettingsDto {
       onlyMessengerNotifications: json['onlyMessengerNotifications'] is bool
           ? json['onlyMessengerNotifications']! as bool
           : defaults.onlyMessengerNotifications,
+      soundsEnabled: json['soundsEnabled'] is bool
+          ? json['soundsEnabled']! as bool
+          : defaults.soundsEnabled,
+      mutedSenders: _parseStringList(json['mutedSenders']),
+      telegramSoundPath: _parseNullablePath(json['telegramSoundPath']),
+      discordSoundPath: _parseNullablePath(json['discordSoundPath']),
+      callSoundPath: _parseNullablePath(json['callSoundPath']),
     );
+  }
+
+  static List<String> _parseStringList(Object? raw) {
+    if (raw is! List) return const <String>[];
+    return raw
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  static String? _parseNullablePath(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
   }
 
   /// Преобразует [IslandSettings] в JSON-карту.
@@ -72,6 +94,11 @@ abstract final class IslandSettingsDto {
       'runOnStartup': settings.runOnStartup,
       'suppressWindowsActionCenter': settings.suppressWindowsActionCenter,
       'onlyMessengerNotifications': settings.onlyMessengerNotifications,
+      'soundsEnabled': settings.soundsEnabled,
+      'mutedSenders': settings.mutedSenders,
+      'telegramSoundPath': settings.telegramSoundPath,
+      'discordSoundPath': settings.discordSoundPath,
+      'callSoundPath': settings.callSoundPath,
     };
   }
 }

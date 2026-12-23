@@ -5,21 +5,27 @@ import 'package:flutter/foundation.dart';
 import '../../domain/entities/messenger_alert.dart';
 import '../../domain/repositories/messenger_monitor_repository.dart';
 
-/// Контроллер мониторинга новых сообщений в Telegram и Discord.
+/// Контроллер мониторинга окон Telegram и Discord (fallback + детектор окон звонков).
 final class MessengerAlertController extends ChangeNotifier {
   MessengerAlertController({
     required this._repository,
     required this._isAlertsAllowed,
+    required this._isSystemListenerActive,
     required this._onNewAlert,
+    required this._onCallWindowDetected,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
   final MessengerMonitorRepository _repository;
   final bool Function() _isAlertsAllowed;
+  final bool Function() _isSystemListenerActive;
   final void Function(MessengerAlert alert) _onNewAlert;
+  final void Function(MessengerKind kind, String windowTitle)
+      _onCallWindowDetected;
   final DateTime Function() _clock;
 
   final Map<int, int> _lastUnreadByHwnd = <int, int>{};
+  final Set<int> _activeCallHwnds = <int>{};
   List<MessengerWindowState> _windows = const <MessengerWindowState>[];
   Timer? _pollTimer;
   bool _initialized = false;
@@ -29,21 +35,21 @@ final class MessengerAlertController extends ChangeNotifier {
   /// Актуальный список отслеживаемых окон мессенджеров.
   List<MessengerWindowState> get windows => _windows;
 
-  /// Суммарное количество непрочитанных сообщений во всех открытых мессенджерах.
+  /// Суммарное количество непрочитанных из заголовков окон (используется только без MSIX).
   int get totalUnreadCount =>
       _windows.fold<int>(0, (sum, item) => sum + item.unreadCount);
 
-  /// Запускает периодический опрос окон Telegram и Discord.
+  /// Запускает периодический опрос окон Telegram и Discord (1 сек для быстрой реакции на звонки).
   void startPolling() {
     if (_pollTimer != null) return;
     unawaited(pollOnce());
     _pollTimer = Timer.periodic(
-      const Duration(seconds: 2),
+      const Duration(seconds: 1),
       (_) => unawaited(pollOnce()),
     );
   }
 
-  /// Выполняет один цикл опроса и генерирует оповещения при росте непрочитанных.
+  /// Выполняет один цикл опроса: детектирует окна звонков и (если нет MSIX) рост заголовка.
   Future<void> pollOnce() async {
     if (_isPolling || _disposed) return;
     _isPolling = true;
@@ -52,13 +58,28 @@ final class MessengerAlertController extends ChangeNotifier {
       final polled = result.valueOrNull;
       if (polled == null || _disposed) return;
 
-      final activeHwnds = <int>{};
+      final currentHwnds = <int>{};
+      final currentCallHwnds = <int>{};
+
       for (final win in polled) {
-        activeHwnds.add(win.hwnd);
+        currentHwnds.add(win.hwnd);
+
+        // Детектор отдельного окна звонка работает всегда (и в MSIX, и без него).
+        if (win.isCallWindow) {
+          currentCallHwnds.add(win.hwnd);
+          if (!_activeCallHwnds.contains(win.hwnd) && _isAlertsAllowed()) {
+            _onCallWindowDetected(win.kind, win.windowTitle);
+          }
+          continue;
+        }
+
         final previous = _lastUnreadByHwnd[win.hwnd] ?? 0;
         _lastUnreadByHwnd[win.hwnd] = win.unreadCount;
 
+        // Если активен MSIX UserNotificationListener, НЕ показываем баннеры по заголовку окна,
+        // чтобы сообщения из замьюченных (mute) каналов никогда не тревожили пользователя.
         if (_initialized &&
+            !_isSystemListenerActive() &&
             win.unreadCount > previous &&
             _isAlertsAllowed()) {
           final label = switch (win.kind) {
@@ -80,7 +101,10 @@ final class MessengerAlertController extends ChangeNotifier {
         }
       }
 
-      _lastUnreadByHwnd.removeWhere((hwnd, _) => !activeHwnds.contains(hwnd));
+      _activeCallHwnds
+        ..clear()
+        ..addAll(currentCallHwnds);
+      _lastUnreadByHwnd.removeWhere((hwnd, _) => !currentHwnds.contains(hwnd));
       _initialized = true;
       _windows = List<MessengerWindowState>.unmodifiable(polled);
       notifyListeners();

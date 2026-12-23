@@ -16,7 +16,8 @@ final class _FakeNativeDataSource implements NativeBridgeDataSource {
     invokedMethods.add(method);
     if (method == 'setRunOnStartup' ||
         method == 'setSystemDnd' ||
-        method == 'openOrFocusApp') {
+        method == 'openOrFocusApp' ||
+        method == 'playSoundEffect') {
       return Success<T?>(true as T?);
     }
     if (method == 'getNotificationAccessStatus') {

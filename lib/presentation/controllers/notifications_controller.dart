@@ -2,37 +2,56 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../domain/entities/messenger_alert.dart';
+import '../../domain/entities/sound_effect_kind.dart';
 import '../../domain/entities/system_notification.dart';
+import '../../domain/repositories/sound_repository.dart';
 import '../../domain/repositories/system_notification_repository.dart';
 
-/// Контроллер перехвата системных уведомлений Windows и их отображения внутри острова.
+/// Контроллер перехвата незамьюченных уведомлений и звонков Windows с раздельными звуками.
 final class NotificationsController extends ChangeNotifier {
   NotificationsController({
     required this._repository,
+    required this._soundRepository,
     required this._shouldRemoveFromActionCenter,
     required this._onlyMessengers,
     required this._isBannerAllowed,
+    required this._isSoundAllowed,
+    required this._getMutedSenders,
+    required this._getCustomSoundPath,
     required this._onNewNotification,
+    required this._onIncomingCall,
   });
 
   static const int _maxHistory = 30;
 
   final SystemNotificationRepository _repository;
+  final SoundRepository _soundRepository;
   final bool Function() _shouldRemoveFromActionCenter;
   final bool Function() _onlyMessengers;
   final bool Function() _isBannerAllowed;
+  final bool Function() _isSoundAllowed;
+  final List<String> Function() _getMutedSenders;
+  final String? Function(SoundEffectKind kind) _getCustomSoundPath;
   final void Function(SystemNotification notification) _onNewNotification;
+  final void Function(SystemNotification call) _onIncomingCall;
 
   NotificationAccessStatus _accessStatus = const NotificationAccessUnknown();
   List<SystemNotification> _history = const <SystemNotification>[];
   final Set<int> _seenIds = <int>{};
+  final Map<MessengerKind, int> _unreadByMessenger = <MessengerKind, int>{};
 
   Timer? _pollTimer;
   bool _isPolling = false;
   bool _disposed = false;
+  int _syntheticCallId = -1;
 
   /// Текущий статус доступа к `UserNotificationListener`.
   NotificationAccessStatus get accessStatus => _accessStatus;
+
+  /// Активен ли полноценный перехват системных уведомлений Windows (без mute-каналов).
+  bool get isSystemListenerActive =>
+      _accessStatus is NotificationAccessAllowed;
 
   /// Неизменяемый список перехваченных уведомлений (новые сверху).
   List<SystemNotification> get history => _history;
@@ -40,14 +59,21 @@ final class NotificationsController extends ChangeNotifier {
   /// Количество уведомлений в локальной ленте острова.
   int get count => _history.length;
 
-  /// Проверяет права доступа и запускает периодический перехват уведомлений.
+  /// Количество непрочитанных незамьюченных уведомлений для конкретного мессенджера.
+  int unreadCountFor(MessengerKind kind) => _unreadByMessenger[kind] ?? 0;
+
+  /// Суммарное количество непрочитанных незамьюченных уведомлений.
+  int get totalUnreadCount =>
+      _unreadByMessenger.values.fold<int>(0, (sum, v) => sum + v);
+
+  /// Проверяет права доступа и запускает быстрый опрос системных уведомлений (500 мс).
   Future<void> initialize() async {
     await refreshAccessStatus();
     if (_disposed) return;
 
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(
-      const Duration(milliseconds: 1500),
+      const Duration(milliseconds: 500),
       (_) => unawaited(pollOnce()),
     );
   }
@@ -56,15 +82,14 @@ final class NotificationsController extends ChangeNotifier {
   Future<void> refreshAccessStatus() async {
     final result = await _repository.checkAccessStatus();
     if (_disposed) return;
-    _accessStatus =
-        result.valueOrNull ?? const NotificationAccessUnknown();
+    _accessStatus = result.valueOrNull ?? const NotificationAccessUnknown();
     notifyListeners();
     if (_accessStatus is NotificationAccessAllowed) {
       await pollOnce();
     }
   }
 
-  /// Выполняет один цикл перехвата уведомлений (и удаления их из бокового меню Windows).
+  /// Выполняет один цикл перехвата уведомлений (с фильтрацией mute-чатов и звонков).
   Future<void> pollOnce() async {
     if (_isPolling ||
         _disposed ||
@@ -80,30 +105,86 @@ final class NotificationsController extends ChangeNotifier {
       final incoming = result.valueOrNull;
       if (incoming == null || incoming.isEmpty || _disposed) return;
 
+      final mutedLower = _getMutedSenders()
+          .map((s) => s.trim().toLowerCase())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+
       final newlyReceived = <SystemNotification>[];
       for (final item in incoming) {
-        if (_seenIds.add(item.id)) {
-          newlyReceived.add(item);
+        if (!_seenIds.add(item.id)) continue;
+        // Фильтруем локально замьюченные чаты/каналы.
+        if (!item.isIncomingCall && _isMuted(item, mutedLower)) {
+          continue;
         }
+        newlyReceived.add(item);
       }
 
       if (newlyReceived.isEmpty) return;
 
-      // Сортируем от новых к старым и ограничиваем историю.
       newlyReceived.sort((a, b) => b.receivedAt.compareTo(a.receivedAt));
+      for (final item in newlyReceived) {
+        final kind = item.messengerKind;
+        if (kind != null && !item.isIncomingCall) {
+          _unreadByMessenger[kind] = (_unreadByMessenger[kind] ?? 0) + 1;
+        }
+      }
+
       final merged = <SystemNotification>[...newlyReceived, ..._history];
       _history = List<SystemNotification>.unmodifiable(
         merged.take(_maxHistory),
       );
       notifyListeners();
 
+      // Приоритет — входящий звонок, иначе показываем последнее сообщение.
+      final incomingCall = _firstIncomingCall(newlyReceived);
+      if (incomingCall != null) {
+        _dispatchIncomingCall(incomingCall);
+        return;
+      }
+
+      final latest = newlyReceived.first;
       if (_isBannerAllowed()) {
-        _onNewNotification(newlyReceived.first);
+        _onNewNotification(latest);
+        _playNotificationSound(latest);
       }
     } finally {
       _isPolling = false;
     }
   }
+
+  /// Регистрирует входящий звонок, обнаруженный через Win32-окно звонка мессенджера.
+  void reportWindowIncomingCall({
+    required MessengerKind kind,
+    required String windowTitle,
+  }) {
+    if (_disposed) return;
+    final label = switch (kind) {
+      MessengerKind.telegram => 'Telegram',
+      MessengerKind.discord => 'Discord',
+    };
+    final synthetic = SystemNotification(
+      id: _syntheticCallId--,
+      appName: label,
+      appId: kind.name,
+      title: label,
+      body: windowTitle.isNotEmpty ? windowTitle : 'Входящий звонок',
+      receivedAt: DateTime.now(),
+      messengerKind: kind,
+      isIncomingCall: true,
+    );
+    _dispatchIncomingCall(synthetic);
+  }
+
+  /// Сбрасывает локальный счётчик непрочитанных при открытии мессенджера.
+  void markMessengerRead(MessengerKind kind) {
+    if ((_unreadByMessenger[kind] ?? 0) == 0) return;
+    _unreadByMessenger[kind] = 0;
+    notifyListeners();
+  }
+
+  /// Останавливает активный рингтон звонка.
+  Future<void> stopRingtone() => _soundRepository.stop();
 
   /// Удаляет одно уведомление из локальной ленты острова.
   void dismissItem(int id) {
@@ -113,10 +194,11 @@ final class NotificationsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Очищает всю локальную ленту уведомлений.
+  /// Очищает всю локальную ленту уведомлений и счётчики.
   void clearAll() {
-    if (_history.isEmpty) return;
+    if (_history.isEmpty && _unreadByMessenger.isEmpty) return;
     _history = const <SystemNotification>[];
+    _unreadByMessenger.clear();
     notifyListeners();
   }
 
@@ -124,11 +206,55 @@ final class NotificationsController extends ChangeNotifier {
   Future<void> openSystemSettings() =>
       _repository.openSystemPermissionSettings();
 
+  bool _isMuted(SystemNotification item, Set<String> mutedLower) {
+    if (mutedLower.isEmpty) return false;
+    final titleLower = item.title.trim().toLowerCase();
+    final appLower = item.appName.trim().toLowerCase();
+    return mutedLower.contains(titleLower) || mutedLower.contains(appLower);
+  }
+
+  SystemNotification? _firstIncomingCall(List<SystemNotification> items) {
+    for (final item in items) {
+      if (item.isIncomingCall) return item;
+    }
+    return null;
+  }
+
+  void _dispatchIncomingCall(SystemNotification call) {
+    if (!_isBannerAllowed()) return;
+    _onIncomingCall(call);
+    if (_isSoundAllowed()) {
+      unawaited(
+        _soundRepository.play(
+          SoundEffectKind.incomingCall,
+          customPath: _getCustomSoundPath(SoundEffectKind.incomingCall),
+          loop: true,
+        ),
+      );
+    }
+  }
+
+  void _playNotificationSound(SystemNotification notification) {
+    if (!_isSoundAllowed()) return;
+    final soundKind = switch (notification.messengerKind) {
+      MessengerKind.telegram => SoundEffectKind.telegramMessage,
+      MessengerKind.discord => SoundEffectKind.discordMessage,
+      null => SoundEffectKind.systemMessage,
+    };
+    unawaited(
+      _soundRepository.play(
+        soundKind,
+        customPath: _getCustomSoundPath(soundKind),
+        loop: false,
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _disposed = true;
     _pollTimer?.cancel();
+    unawaited(_soundRepository.stop());
     super.dispose();
   }
 }
-

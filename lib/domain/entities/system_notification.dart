@@ -43,6 +43,7 @@ final class SystemNotification {
     required this.body,
     required this.receivedAt,
     this.messengerKind,
+    this.isIncomingCall = false,
   });
 
   /// Системный идентификатор уведомления Windows.
@@ -65,6 +66,9 @@ final class SystemNotification {
 
   /// Распознанный мессенджер (Telegram / Discord), если применимо.
   final MessengerKind? messengerKind;
+
+  /// Признак входящего голосового/видеозвонка.
+  final bool isIncomingCall;
 
   /// Признак того, что уведомление пришло из Telegram или Discord.
   bool get isFromMessenger => messengerKind != null;

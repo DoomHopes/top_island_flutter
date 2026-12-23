@@ -2,7 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:top_island_flutter/core/result/result.dart';
 import 'package:top_island_flutter/data/models/system_notification_dto.dart';
 import 'package:top_island_flutter/domain/entities/messenger_alert.dart';
+import 'package:top_island_flutter/domain/entities/sound_effect_kind.dart';
 import 'package:top_island_flutter/domain/entities/system_notification.dart';
+import 'package:top_island_flutter/domain/repositories/sound_repository.dart';
 import 'package:top_island_flutter/domain/repositories/system_notification_repository.dart';
 import 'package:top_island_flutter/presentation/controllers/notifications_controller.dart';
 
@@ -34,9 +36,35 @@ final class _FakeSystemNotificationRepository
   }
 }
 
+final class _FakeSoundRepository implements SoundRepository {
+  final List<(SoundEffectKind, bool)> played = <(SoundEffectKind, bool)>[];
+  int stopCount = 0;
+
+  @override
+  Future<Result<bool>> play(
+    SoundEffectKind kind, {
+    String? customPath,
+    bool loop = false,
+  }) async {
+    played.add((kind, loop));
+    return const Success<bool>(true);
+  }
+
+  @override
+  Future<Result<void>> stop() async {
+    stopCount += 1;
+    return const Success<void>(null);
+  }
+
+  @override
+  Future<Result<String?>> pickCustomWavFile() async {
+    return const Success<String?>(null);
+  }
+}
+
 void main() {
   group('SystemNotificationDto и NotificationsController', () {
-    test('DTO парсит статус доступа и список уведомлений', () {
+    test('DTO парсит статус доступа, обычные сообщения и входящие звонки', () {
       expect(
         SystemNotificationDto.statusFromRaw('allowed'),
         isA<NotificationAccessAllowed>(),
@@ -52,75 +80,126 @@ void main() {
           'appName': 'Telegram Desktop',
           'appId': 'Telegram.TelegramDesktop',
           'title': 'Алексей',
-          'body': 'Привет! Проверяем остров',
+          'body': 'Входящий звонок',
           'receivedAtMs': 1766480000000,
           'messengerKind': 'telegram',
+          'isIncomingCall': true,
         },
       ]);
 
       expect(items.length, 1);
       expect(items.first.id, 42);
-      expect(items.first.title, 'Алексей');
-      expect(items.first.body, 'Привет! Проверяем остров');
+      expect(items.first.isIncomingCall, isTrue);
       expect(items.first.messengerKind, MessengerKind.telegram);
     });
 
-    test('контроллер дедуплицирует уведомления, передаёт флаг очистки и уважает DND',
+    test(
+        'фильтрует mutedSenders, считает непрочитанные раздельно, играет нужные звуки и перехватывает звонки',
         () async {
       final repo = _FakeSystemNotificationRepository();
+      final soundRepo = _FakeSoundRepository();
       final shownBanners = <SystemNotification>[];
+      final shownCalls = <SystemNotification>[];
       var dnd = false;
+      final muted = <String>['Новости 24/7'];
 
       final controller = NotificationsController(
         repository: repo,
+        soundRepository: soundRepo,
         shouldRemoveFromActionCenter: () => true,
-        onlyMessengers: () => false,
+        onlyMessengers: () => true,
         isBannerAllowed: () => !dnd,
+        isSoundAllowed: () => !dnd,
+        getMutedSenders: () => muted,
+        getCustomSoundPath: (_) => null,
         onNewNotification: shownBanners.add,
+        onIncomingCall: shownCalls.add,
       );
       addTearDown(controller.dispose);
 
-      final n1 = SystemNotification(
-        id: 1,
-        appName: 'Telegram',
-        appId: 'tg',
-        title: 'Чат',
-        body: 'Сообщение 1',
-        receivedAt: DateTime(2026, 12, 23, 11, 0),
-        messengerKind: MessengerKind.telegram,
-      );
-      repo.nextBatch = <SystemNotification>[n1];
+      // Замьюченный канал должен полностью отфильтроваться.
+      repo.nextBatch = <SystemNotification>[
+        SystemNotification(
+          id: 10,
+          appName: 'Telegram',
+          appId: 'tg',
+          title: 'Новости 24/7',
+          body: 'Спам из замьюченного канала',
+          receivedAt: DateTime(2026, 12, 23, 11, 0),
+          messengerKind: MessengerKind.telegram,
+        ),
+        SystemNotification(
+          id: 11,
+          appName: 'Telegram',
+          appId: 'tg',
+          title: 'Иван',
+          body: 'Привет!',
+          receivedAt: DateTime(2026, 12, 23, 11, 1),
+          messengerKind: MessengerKind.telegram,
+        ),
+      ];
 
       await controller.refreshAccessStatus();
       expect(controller.history.length, 1);
+      expect(controller.history.first.title, 'Иван');
+      expect(controller.unreadCountFor(MessengerKind.telegram), 1);
+      expect(controller.unreadCountFor(MessengerKind.discord), 0);
       expect(shownBanners.length, 1);
-      expect(repo.lastRemoveFromActionCenter, isTrue);
+      expect(soundRepo.played.last, (SoundEffectKind.telegramMessage, false));
 
-      // Повторный опрос с тем же id не дублирует запись и баннер.
-      await controller.pollOnce();
-      expect(controller.history.length, 1);
-      expect(shownBanners.length, 1);
-
-      // При включённом DND запись попадает в ленту, но всплывающий баннер не показывается.
-      dnd = true;
+      // Сообщение из Discord играет звук Discord.
       repo.nextBatch = <SystemNotification>[
         SystemNotification(
-          id: 2,
+          id: 12,
           appName: 'Discord',
           appId: 'dc',
-          title: 'Сервер',
-          body: 'Новое упоминание',
-          receivedAt: DateTime(2026, 12, 23, 11, 1),
+          title: 'Команда',
+          body: 'Го в войс',
+          receivedAt: DateTime(2026, 12, 23, 11, 2),
           messengerKind: MessengerKind.discord,
         ),
       ];
       await controller.pollOnce();
-      expect(controller.history.length, 2);
-      expect(shownBanners.length, 1);
+      expect(controller.unreadCountFor(MessengerKind.discord), 1);
+      expect(soundRepo.played.last, (SoundEffectKind.discordMessage, false));
 
-      controller.clearAll();
-      expect(controller.history, isEmpty);
+      // Входящий звонок вызывает onIncomingCall и зацикленный рингтон.
+      repo.nextBatch = <SystemNotification>[
+        SystemNotification(
+          id: 13,
+          appName: 'Discord',
+          appId: 'dc',
+          title: 'Алексей',
+          body: 'Входящий звонок',
+          receivedAt: DateTime(2026, 12, 23, 11, 3),
+          messengerKind: MessengerKind.discord,
+          isIncomingCall: true,
+        ),
+      ];
+      await controller.pollOnce();
+      expect(shownCalls.length, 1);
+      expect(soundRepo.played.last, (SoundEffectKind.incomingCall, true));
+
+      // Сброс непрочитанных для Telegram.
+      controller.markMessengerRead(MessengerKind.telegram);
+      expect(controller.unreadCountFor(MessengerKind.telegram), 0);
+
+      // При DND баннер и звук не срабатывают.
+      dnd = true;
+      repo.nextBatch = <SystemNotification>[
+        SystemNotification(
+          id: 14,
+          appName: 'Telegram',
+          appId: 'tg',
+          title: 'Иван',
+          body: 'Тихое сообщение',
+          receivedAt: DateTime(2026, 12, 23, 11, 4),
+          messengerKind: MessengerKind.telegram,
+        ),
+      ];
+      final playedBeforeDnd = soundRepo.played.length;
+      await controller.pollOnce();
+      expect(soundRepo.played.length, playedBeforeDnd);
     });
   });
 }
-

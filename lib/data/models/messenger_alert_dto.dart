@@ -25,6 +25,9 @@ abstract final class MessengerWindowDto {
       final unreadRaw = item['unreadCount'];
       final unread =
           unreadRaw is int ? unreadRaw : (unreadRaw is num ? unreadRaw.toInt() : 0);
+      final isCallWindow = item['isCallWindow'] is bool
+          ? item['isCallWindow']! as bool
+          : false;
 
       states.add(
         MessengerWindowState(
@@ -32,6 +35,7 @@ abstract final class MessengerWindowDto {
           hwnd: hwnd,
           windowTitle: title,
           unreadCount: unread < 0 ? 0 : unread,
+          isCallWindow: isCallWindow,
         ),
       );
     }

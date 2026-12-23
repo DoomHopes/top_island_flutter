@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/di/app_composition_root.dart';
+import '../../domain/entities/messenger_alert.dart';
 import '../controllers/island_shell_controller.dart';
 import '../theme/island_theme_presets.dart';
 import 'tabs/calendar_tab.dart';
@@ -302,9 +303,17 @@ class _ActiveTabBody extends StatelessWidget {
           use24HourClock: settingsCtrl.settings.use24HourClock,
           track: root.mediaController.track,
           messengerWindows: root.messengerAlertController.windows,
+          useSystemUnreadCounts:
+              root.notificationsController.isSystemListenerActive,
+          telegramUnreadCount: root.notificationsController
+              .unreadCountFor(MessengerKind.telegram),
+          discordUnreadCount: root.notificationsController
+              .unreadCountFor(MessengerKind.discord),
           onCommand: root.mediaController.sendCommand,
-          onOpenMessenger: (kind, hwnd) =>
-              shell.openOrFocusMessenger(kind, hwnd: hwnd),
+          onOpenMessenger: (kind, hwnd) {
+            root.notificationsController.markMessengerRead(kind);
+            shell.openOrFocusMessenger(kind, hwnd: hwnd);
+          },
         ),
       IslandTab.calendar => CalendarTab(
           key: const ValueKey<IslandTab>(IslandTab.calendar),
@@ -337,8 +346,12 @@ class _ActiveTabBody extends StatelessWidget {
           notifications: root.notificationsController.history,
           suppressWindowsActionCenter:
               settingsCtrl.settings.suppressWindowsActionCenter,
-          onOpenMessenger: (kind) => shell.openOrFocusMessenger(kind),
+          onOpenMessenger: (kind) {
+            root.notificationsController.markMessengerRead(kind);
+            shell.openOrFocusMessenger(kind);
+          },
           onDismissNotification: root.notificationsController.dismissItem,
+          onMuteSender: settingsCtrl.muteSender,
           onClearAll: root.notificationsController.clearAll,
           onRefreshAccess: root.notificationsController.refreshAccessStatus,
           onOpenSystemSettings: root.notificationsController.openSystemSettings,
@@ -374,6 +387,11 @@ class _ActiveTabBody extends StatelessWidget {
               settingsCtrl.setSuppressWindowsActionCenter,
           onOnlyMessengerNotificationsChanged:
               settingsCtrl.setOnlyMessengerNotifications,
+          onSoundsEnabledChanged: settingsCtrl.setSoundsEnabled,
+          onPickSound: settingsCtrl.pickCustomSound,
+          onResetSound: settingsCtrl.resetCustomSound,
+          onTestSound: settingsCtrl.testSound,
+          onClearMutedSenders: settingsCtrl.clearMutedSenders,
         ),
     };
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/di/app_composition_root.dart';
 import '../../domain/entities/island_theme_config.dart';
+import '../controllers/island_shell_controller.dart';
 import 'alert_banner_view.dart';
 import 'collapsed_pill_view.dart';
 import 'expanded_island_view.dart';
@@ -78,8 +79,9 @@ class _IslandShellPageState extends State<IslandShellPage> {
 
               const double expandedWidth = 510;
               const double expandedHeight = 368;
-              const double bannerWidth = 356;
-              const double bannerHeight = 62;
+              final bool isIncomingCall = banner is IncomingCallBanner;
+              final double bannerWidth = isIncomingCall ? 376 : 288;
+              final double bannerHeight = isIncomingCall ? 70 : 46;
               final double collapsedWidth =
                   (hasTrack || hasActiveCounter) ? 316 : 244;
               const double collapsedHeight = 38;
@@ -95,7 +97,7 @@ class _IslandShellPageState extends State<IslandShellPage> {
               } else if (banner != null) {
                 targetWidth = bannerWidth;
                 targetHeight = bannerHeight;
-                cornerRadius = 24;
+                cornerRadius = isIncomingCall ? 28 : 22;
               } else {
                 targetWidth = collapsedWidth;
                 targetHeight = collapsedHeight;
@@ -136,6 +138,11 @@ class _IslandShellPageState extends State<IslandShellPage> {
                       .withValues(alpha: 0.72)
                   : palette.border;
 
+              final int pillUnreadCount =
+                  root.notificationsController.isSystemListenerActive
+                      ? root.notificationsController.totalUnreadCount
+                      : root.messengerAlertController.totalUnreadCount;
+
               // Каждое состояние держит собственный OverflowBox, чтобы уходящий виджет
               // в AnimatedSwitcher не получал сжатые constraints при сворачивании.
               final Widget activeChild;
@@ -175,13 +182,12 @@ class _IslandShellPageState extends State<IslandShellPage> {
                     track: root.mediaController.track,
                     timerSession: root.timerController.session,
                     stopwatchSession: root.stopwatchController.session,
-                    unreadMessengersCount:
-                        root.messengerAlertController.totalUnreadCount > 0
-                            ? root.messengerAlertController.totalUnreadCount
-                            : root.notificationsController.count,
+                    unreadMessengersCount: pillUnreadCount,
                   ),
                 );
               }
+
+              final bool showBouncyAlert = !shell.isExpanded && banner != null;
 
               return Align(
                 alignment: Alignment.topCenter,
@@ -190,59 +196,78 @@ class _IslandShellPageState extends State<IslandShellPage> {
                   child: MouseRegion(
                     onEnter: (_) => shell.expand(),
                     onExit: (_) => shell.scheduleCollapse(),
-                    child: AnimatedContainer(
-                      duration: Duration(
-                        milliseconds: shell.isExpanded ? 290 : 230,
+                    child: TweenAnimationBuilder<double>(
+                      key: ValueKey<int>(
+                        showBouncyAlert ? shell.bannerSequence : 0,
                       ),
-                      curve: shell.isExpanded
-                          ? const Cubic(0.22, 1.0, 0.36, 1.0)
-                          : Curves.easeOutCubic,
-                      onEnd: () {
-                        if (!mounted) return;
-                        _syncRectImmediate(
-                          left: leftOffset,
-                          top: topOffset,
-                          width: targetWidth,
-                          height: targetHeight,
-                          cornerRadius: cornerRadius,
+                      tween: Tween<double>(begin: 0.0, end: 1.0),
+                      duration: Duration(
+                        milliseconds: showBouncyAlert ? 520 : 1,
+                      ),
+                      builder: (context, progress, child) {
+                        // Упругий вертикальный «прыжок» мини-пилюли при новом уведомлении.
+                        final double jumpOffset = showBouncyAlert
+                            ? _computeBounceOffset(progress)
+                            : 0.0;
+                        return Transform.translate(
+                          offset: Offset(0, jumpOffset),
+                          child: child,
                         );
                       },
-                      width: targetWidth,
-                      height: targetHeight,
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        color: palette.background,
-                        borderRadius: borderRadius,
-                        border: Border.all(
-                          color: borderColor,
-                          width: (!shell.isExpanded && banner != null) ? 1.5 : 1,
+                      child: AnimatedContainer(
+                        duration: Duration(
+                          milliseconds: shell.isExpanded ? 290 : 230,
                         ),
-                      ),
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        transitionBuilder: (child, animation) {
-                          final slide = Tween<Offset>(
-                            begin: const Offset(0, -0.05),
-                            end: Offset.zero,
-                          ).animate(animation);
-                          final scale = Tween<double>(
-                            begin: 0.96,
-                            end: 1.0,
-                          ).animate(animation);
-                          return FadeTransition(
-                            opacity: animation,
-                            child: SlideTransition(
-                              position: slide,
-                              child: ScaleTransition(
-                                scale: scale,
-                                child: child,
-                              ),
-                            ),
+                        curve: shell.isExpanded
+                            ? const Cubic(0.22, 1.0, 0.36, 1.0)
+                            : Curves.easeOutCubic,
+                        onEnd: () {
+                          if (!mounted) return;
+                          _syncRectImmediate(
+                            left: leftOffset,
+                            top: topOffset,
+                            width: targetWidth,
+                            height: targetHeight,
+                            cornerRadius: cornerRadius,
                           );
                         },
-                        child: activeChild,
+                        width: targetWidth,
+                        height: targetHeight,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: palette.background,
+                          borderRadius: borderRadius,
+                          border: Border.all(
+                            color: borderColor,
+                            width: showBouncyAlert ? 1.5 : 1,
+                          ),
+                        ),
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) {
+                            final slide = Tween<Offset>(
+                              begin: const Offset(0, -0.05),
+                              end: Offset.zero,
+                            ).animate(animation);
+                            final scale = Tween<double>(
+                              begin: 0.96,
+                              end: 1.0,
+                            ).animate(animation);
+                            return FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: slide,
+                                child: ScaleTransition(
+                                  scale: scale,
+                                  child: child,
+                                ),
+                              ),
+                            );
+                          },
+                          child: activeChild,
+                        ),
                       ),
                     ),
                   ),
@@ -253,6 +278,24 @@ class _IslandShellPageState extends State<IslandShellPage> {
         },
       ),
     );
+  }
+
+  /// Вычисляет затухающую синусоиду «прыжка» пилюли (0 → +4px → -1.5px → +1px → 0).
+  double _computeBounceOffset(double t) {
+    if (t <= 0 || t >= 1) return 0;
+    if (t < 0.30) {
+      return 4.0 * Curves.easeOut.transform(t / 0.30);
+    }
+    if (t < 0.60) {
+      final p = (t - 0.30) / 0.30;
+      return 4.0 - 5.5 * Curves.easeInOut.transform(p);
+    }
+    if (t < 0.82) {
+      final p = (t - 0.60) / 0.22;
+      return -1.5 + 2.5 * Curves.easeOut.transform(p);
+    }
+    final p = (t - 0.82) / 0.18;
+    return 1.0 * (1.0 - Curves.easeInOut.transform(p));
   }
 }
 

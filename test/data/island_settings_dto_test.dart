@@ -20,6 +20,11 @@ void main() {
         runOnStartup: true,
         suppressWindowsActionCenter: false,
         onlyMessengerNotifications: true,
+        soundsEnabled: false,
+        mutedSenders: const <String>['Новости', 'Чат работы'],
+        telegramSoundPath: r'C:\sounds\tg.wav',
+        discordSoundPath: r'C:\sounds\dc.wav',
+        callSoundPath: r'C:\sounds\call.wav',
       );
 
       final json = IslandSettingsDto.toJson(original);
@@ -36,6 +41,11 @@ void main() {
       expect(restored.runOnStartup, isTrue);
       expect(restored.suppressWindowsActionCenter, isFalse);
       expect(restored.onlyMessengerNotifications, isTrue);
+      expect(restored.soundsEnabled, isFalse);
+      expect(restored.mutedSenders, <String>['Новости', 'Чат работы']);
+      expect(restored.telegramSoundPath, r'C:\sounds\tg.wav');
+      expect(restored.discordSoundPath, r'C:\sounds\dc.wav');
+      expect(restored.callSoundPath, r'C:\sounds\call.wav');
     });
 
     test('безопасно откатывается к значениям по умолчанию при битых полях', () {

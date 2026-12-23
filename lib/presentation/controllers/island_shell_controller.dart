@@ -40,6 +40,14 @@ final class SystemNotificationBanner extends IslandBanner {
   final SystemNotification notification;
 }
 
+/// Баннер входящего голосового/видеозвонка Telegram или Discord.
+@immutable
+final class IncomingCallBanner extends IslandBanner {
+  const IncomingCallBanner(this.call);
+
+  final SystemNotification call;
+}
+
 /// Баннер завершения таймера обратного отсчёта.
 @immutable
 final class TimerFinishedBanner extends IslandBanner {
@@ -53,12 +61,14 @@ final class IslandShellController extends ChangeNotifier {
     required this._fullscreenDetectorRepository,
     required this._isAutoHideEnabled,
     required this._isDoNotDisturbEnabled,
+    this._onStopRingtone,
   });
 
   final WindowControlRepository _windowControlRepository;
   final FullscreenDetectorRepository _fullscreenDetectorRepository;
   final bool Function() _isAutoHideEnabled;
   final bool Function() _isDoNotDisturbEnabled;
+  final VoidCallback? _onStopRingtone;
 
   static const List<IslandTab> _tabOrder = <IslandTab>[
     IslandTab.home,
@@ -170,12 +180,25 @@ final class IslandShellController extends ChangeNotifier {
     _showBanner(MessengerIslandBanner(alert));
   }
 
-  /// Показывает всплывающий баннер системного уведомления Windows с текстом.
+  /// Показывает компактный «прыгающий» баннер системного уведомления Windows.
   void showSystemNotification(SystemNotification notification) {
     if (_isDoNotDisturbEnabled() || _isHiddenByFullscreen) return;
+    if (notification.isIncomingCall) {
+      showIncomingCall(notification);
+      return;
+    }
     _showBanner(
       SystemNotificationBanner(notification),
-      duration: const Duration(seconds: 6),
+      duration: const Duration(milliseconds: 4500),
+    );
+  }
+
+  /// Показывает приоритетный баннер входящего звонка Telegram / Discord (30 сек).
+  void showIncomingCall(SystemNotification call) {
+    if (_isDoNotDisturbEnabled() || _isHiddenByFullscreen) return;
+    _showBanner(
+      IncomingCallBanner(call),
+      duration: const Duration(seconds: 30),
     );
   }
 
@@ -183,7 +206,10 @@ final class IslandShellController extends ChangeNotifier {
   void showTimerFinishedAlert() {
     if (_isDoNotDisturbEnabled()) return;
     unawaited(_windowControlRepository.playAlertSound());
-    _showBanner(const TimerFinishedBanner(), duration: const Duration(seconds: 7));
+    _showBanner(
+      const TimerFinishedBanner(),
+      duration: const Duration(seconds: 7),
+    );
   }
 
   /// Обрабатывает клик по баннеру (открытие приложения или нужной вкладки).
@@ -196,6 +222,11 @@ final class IslandShellController extends ChangeNotifier {
           alert.kind,
           hwnd: alert.hwnd,
         );
+      case IncomingCallBanner(:final call):
+        final kind = call.messengerKind;
+        if (kind != null) {
+          await _windowControlRepository.openOrFocusMessenger(kind);
+        }
       case SystemNotificationBanner(:final notification):
         final kind = notification.messengerKind;
         if (kind != null) {
@@ -214,9 +245,12 @@ final class IslandShellController extends ChangeNotifier {
     }
   }
 
-  /// Скрывает активный баннер.
+  /// Скрывает активный баннер и останавливает рингтон (если шёл звонок).
   void dismissBanner() {
     _bannerAutoDismissTimer?.cancel();
+    if (_activeBanner is IncomingCallBanner) {
+      _onStopRingtone?.call();
+    }
     if (_activeBanner == null) return;
     _activeBanner = null;
     notifyListeners();

@@ -1,6 +1,7 @@
 #include "native_bridge.h"
 
 #include <appmodel.h>
+#include <commdlg.h>
 #include <mmsystem.h>
 #include <psapi.h>
 #include <shellapi.h>
@@ -41,6 +42,74 @@ std::string WideToUtf8(const std::wstring& wide) {
   WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
                       utf8.data(), size, nullptr, nullptr);
   return utf8;
+}
+
+std::wstring Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) {
+    return L"";
+  }
+  const int size = MultiByteToWideChar(
+      CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (size <= 0) {
+    return L"";
+  }
+  std::wstring wide(static_cast<size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()),
+                      wide.data(), size);
+  return wide;
+}
+
+std::wstring GetExecutableDirectory() {
+  wchar_t module_path[MAX_PATH * 2]{};
+  const DWORD len = GetModuleFileNameW(
+      nullptr, module_path, static_cast<DWORD>(std::size(module_path)));
+  if (len == 0) {
+    return L"";
+  }
+  std::wstring full(module_path, len);
+  const size_t slash = full.find_last_of(L"\\/");
+  return (slash == std::wstring::npos) ? L"" : full.substr(0, slash);
+}
+
+std::string ToLowerUtf8Simple(const std::string& input) {
+  // Приводим к нижнему регистру через Win32 CharLowerBuffW для корректной работы с кириллицей.
+  std::wstring wide = Utf8ToWide(input);
+  if (wide.empty()) {
+    return "";
+  }
+  CharLowerBuffW(wide.data(), static_cast<DWORD>(wide.size()));
+  return WideToUtf8(wide);
+}
+
+bool DetectIncomingCallText(const std::string& messenger_kind,
+                            const std::string& title,
+                            const std::string& body) {
+  if (messenger_kind.empty()) {
+    return false;
+  }
+  const std::string text = ToLowerUtf8Simple(title + " " + body);
+  return text.find("входящий звонок") != std::string::npos ||
+         text.find("видеозвонок") != std::string::npos ||
+         text.find("звонит") != std::string::npos ||
+         text.find("incoming call") != std::string::npos ||
+         text.find("video call") != std::string::npos ||
+         text.find("is calling") != std::string::npos ||
+         text.find("calling...") != std::string::npos;
+}
+
+bool IsLikelyCallWindowTitle(const std::string& kind,
+                             const std::string& title) {
+  const std::string lower = ToLowerUtf8Simple(title);
+  if (kind == "telegram") {
+    return lower == "call" || lower == "звонок" ||
+           lower.find("входящий звонок") != std::string::npos ||
+           lower.find("incoming call") != std::string::npos;
+  }
+  if (kind == "discord") {
+    return lower.find("входящий звонок") != std::string::npos ||
+           lower.find("incoming call") != std::string::npos;
+  }
+  return false;
 }
 
 std::string ToLowerAscii(std::string input) {
@@ -293,12 +362,14 @@ BOOL CALLBACK EnumMessengerWindowsProc(HWND hwnd, LPARAM lparam) {
   }
 
   const int unread = ParseUnreadCount(title, kind);
+  const bool is_call_window = IsLikelyCallWindowTitle(kind, title);
   EncodableMap item;
   item[EncodableValue("kind")] = EncodableValue(kind);
   item[EncodableValue("hwnd")] =
       EncodableValue(static_cast<int64_t>(reinterpret_cast<intptr_t>(hwnd)));
   item[EncodableValue("windowTitle")] = EncodableValue(title);
   item[EncodableValue("unreadCount")] = EncodableValue(unread);
+  item[EncodableValue("isCallWindow")] = EncodableValue(is_call_window);
   ctx->results.push_back(EncodableValue(std::move(item)));
   return TRUE;
 }
@@ -497,8 +568,47 @@ void NativeBridge::HandleMethodCall(
   }
 
   if (method == "playAlertSound") {
-    PlaySoundW(L"SystemNotification", nullptr, SND_ALIAS | SND_ASYNC);
+    PlaySoundEffect("systemMessage", "", false);
     result->Success();
+    return;
+  }
+
+  if (method == "playSoundEffect") {
+    const auto* args = std::get_if<EncodableMap>(call.arguments());
+    if (!args) {
+      result->Error("INVALID_ARGS", "Ожидалась карта параметров playSoundEffect");
+      return;
+    }
+    const std::string kind = GetStringArg(*args, "kind");
+    const std::string custom_path = GetStringArg(*args, "customPath");
+    const bool loop = GetBoolArg(*args, "loop", false);
+    result->Success(EncodableValue(PlaySoundEffect(kind, custom_path, loop)));
+    return;
+  }
+
+  if (method == "stopSound") {
+    StopSound();
+    result->Success();
+    return;
+  }
+
+  if (method == "pickWavFile") {
+    auto shared_result =
+        std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+            std::move(result));
+    std::thread([this, shared_result]() {
+      if (destroyed_.load()) {
+        return;
+      }
+      const std::string picked = PickWavFile();
+      PostToUiThread([shared_result, picked]() {
+        if (picked.empty()) {
+          shared_result->Success();
+        } else {
+          shared_result->Success(EncodableValue(picked));
+        }
+      });
+    }).detach();
     return;
   }
 
@@ -990,6 +1100,9 @@ EncodableValue NativeBridge::PollSystemNotifications(
                 sys_time.time_since_epoch())
                 .count();
 
+        const bool is_incoming_call =
+            DetectIncomingCallText(messenger_kind, title, body);
+
         EncodableMap item;
         item[EncodableValue("id")] = EncodableValue(static_cast<int64_t>(id));
         item[EncodableValue("appName")] =
@@ -999,6 +1112,8 @@ EncodableValue NativeBridge::PollSystemNotifications(
         item[EncodableValue("body")] = EncodableValue(body);
         item[EncodableValue("receivedAtMs")] = EncodableValue(epoch_ms);
         item[EncodableValue("messengerKind")] = EncodableValue(messenger_kind);
+        item[EncodableValue("isIncomingCall")] =
+            EncodableValue(is_incoming_call);
         list.push_back(EncodableValue(std::move(item)));
 
         // Убираем перехваченное уведомление из бокового меню Windows.
@@ -1012,6 +1127,66 @@ EncodableValue NativeBridge::PollSystemNotifications(
   }
 
   return EncodableValue(std::move(list));
+}
+
+bool NativeBridge::PlaySoundEffect(const std::string& kind,
+                                   const std::string& custom_path, bool loop) {
+  std::wstring target_path;
+
+  if (!custom_path.empty()) {
+    const std::wstring candidate = Utf8ToWide(custom_path);
+    if (!candidate.empty() && std::filesystem::exists(candidate)) {
+      target_path = candidate;
+    }
+  }
+
+  if (target_path.empty()) {
+    std::wstring file_name = L"system_msg.wav";
+    if (kind == "telegramMessage") {
+      file_name = L"telegram_msg.wav";
+    } else if (kind == "discordMessage") {
+      file_name = L"discord_msg.wav";
+    } else if (kind == "incomingCall") {
+      file_name = L"incoming_call.wav";
+    }
+    const std::wstring exe_dir = GetExecutableDirectory();
+    if (!exe_dir.empty()) {
+      const std::wstring bundled = exe_dir + L"\\sounds\\" + file_name;
+      if (std::filesystem::exists(bundled)) {
+        target_path = bundled;
+      }
+    }
+  }
+
+  if (target_path.empty()) {
+    return PlaySoundW(L"SystemNotification", nullptr, SND_ALIAS | SND_ASYNC) !=
+           FALSE;
+  }
+
+  DWORD flags = SND_FILENAME | SND_ASYNC | SND_NODEFAULT;
+  if (loop) {
+    flags |= SND_LOOP;
+  }
+  return PlaySoundW(target_path.c_str(), nullptr, flags) != FALSE;
+}
+
+void NativeBridge::StopSound() { PlaySoundW(nullptr, nullptr, 0); }
+
+std::string NativeBridge::PickWavFile() {
+  wchar_t file_buf[MAX_PATH * 2]{};
+  OPENFILENAMEW ofn{};
+  ofn.lStructSize = sizeof(ofn);
+  ofn.hwndOwner = nullptr;
+  ofn.lpstrFilter = L"WAV аудиофайлы (*.wav)\0*.wav\0Все файлы (*.*)\0*.*\0";
+  ofn.lpstrFile = file_buf;
+  ofn.nMaxFile = static_cast<DWORD>(std::size(file_buf));
+  ofn.lpstrTitle = L"Выберите звук уведомления (.wav)";
+  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+  if (GetOpenFileNameW(&ofn)) {
+    return WideToUtf8(std::wstring(file_buf));
+  }
+  return "";
 }
 
 bool NativeBridge::TrySetSystemDnd(bool enabled) {
