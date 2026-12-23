@@ -49,6 +49,12 @@ abstract final class IslandSettingsDto {
       runOnStartup: json['runOnStartup'] is bool
           ? json['runOnStartup']! as bool
           : defaults.runOnStartup,
+      suppressWindowsActionCenter: json['suppressWindowsActionCenter'] is bool
+          ? json['suppressWindowsActionCenter']! as bool
+          : defaults.suppressWindowsActionCenter,
+      onlyMessengerNotifications: json['onlyMessengerNotifications'] is bool
+          ? json['onlyMessengerNotifications']! as bool
+          : defaults.onlyMessengerNotifications,
     );
   }
 
@@ -64,6 +70,8 @@ abstract final class IslandSettingsDto {
       'messengerAlertsEnabled': settings.messengerAlertsEnabled,
       'doNotDisturb': settings.doNotDisturb,
       'runOnStartup': settings.runOnStartup,
+      'suppressWindowsActionCenter': settings.suppressWindowsActionCenter,
+      'onlyMessengerNotifications': settings.onlyMessengerNotifications,
     };
   }
 }

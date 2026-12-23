@@ -25,6 +25,7 @@ class IslandShellPage extends StatelessWidget {
       root.stopwatchController,
       root.calendarController,
       root.notesController,
+      root.notificationsController,
       root.screenTimeController,
       root.messengerAlertController,
     ]);
@@ -142,8 +143,12 @@ class IslandShellPage extends StatelessWidget {
                                       stopwatchSession:
                                           root.stopwatchController.session,
                                       unreadMessengersCount: root
-                                          .messengerAlertController
-                                          .totalUnreadCount,
+                                              .messengerAlertController
+                                              .totalUnreadCount >
+                                          0
+                                          ? root.messengerAlertController
+                                              .totalUnreadCount
+                                          : root.notificationsController.count,
                                     ),
                         ),
                       ),

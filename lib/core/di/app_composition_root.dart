@@ -10,12 +10,14 @@ import '../../data/repositories/windows_fullscreen_detector_repository.dart';
 import '../../data/repositories/windows_media_repository.dart';
 import '../../data/repositories/windows_messenger_monitor_repository.dart';
 import '../../data/repositories/windows_startup_repository.dart';
+import '../../data/repositories/windows_system_notification_repository.dart';
 import '../../data/repositories/windows_window_control_repository.dart';
 import '../../presentation/controllers/calendar_controller.dart';
 import '../../presentation/controllers/island_shell_controller.dart';
 import '../../presentation/controllers/media_controller.dart';
 import '../../presentation/controllers/messenger_alert_controller.dart';
 import '../../presentation/controllers/notes_controller.dart';
+import '../../presentation/controllers/notifications_controller.dart';
 import '../../presentation/controllers/screen_time_controller.dart';
 import '../../presentation/controllers/settings_controller.dart';
 import '../../presentation/controllers/stopwatch_controller.dart';
@@ -31,6 +33,7 @@ final class AppCompositionRoot {
     required this.stopwatchController,
     required this.calendarController,
     required this.notesController,
+    required this.notificationsController,
     required this.screenTimeController,
     required this.messengerAlertController,
   });
@@ -47,6 +50,7 @@ final class AppCompositionRoot {
     final dndRepo = WindowsDndRepository(native);
     final startupRepo = WindowsStartupRepository(native);
     final notesRepo = LocalNotesRepository(storage);
+    final systemNotifRepo = WindowsSystemNotificationRepository(native);
     final mediaRepo = WindowsMediaRepository(native);
     final windowRepo = WindowsWindowControlRepository(native);
     final fullscreenRepo = WindowsFullscreenDetectorRepository(native);
@@ -77,6 +81,17 @@ final class AppCompositionRoot {
     final stopwatchController = StopwatchController();
     final calendarController = CalendarController();
     final notesController = NotesController(repository: notesRepo);
+    final notificationsController = NotificationsController(
+      repository: systemNotifRepo,
+      shouldRemoveFromActionCenter: () =>
+          settingsController.settings.suppressWindowsActionCenter,
+      onlyMessengers: () =>
+          settingsController.settings.onlyMessengerNotifications,
+      isBannerAllowed: () =>
+          settingsController.settings.messengerAlertsEnabled &&
+          !settingsController.settings.doNotDisturb,
+      onNewNotification: shellController.showSystemNotification,
+    );
     final screenTimeController = ScreenTimeController(
       repository: screenTimeRepo,
     );
@@ -96,6 +111,7 @@ final class AppCompositionRoot {
       stopwatchController: stopwatchController,
       calendarController: calendarController,
       notesController: notesController,
+      notificationsController: notificationsController,
       screenTimeController: screenTimeController,
       messengerAlertController: messengerAlertController,
     );
@@ -108,6 +124,7 @@ final class AppCompositionRoot {
   final StopwatchController stopwatchController;
   final CalendarController calendarController;
   final NotesController notesController;
+  final NotificationsController notificationsController;
   final ScreenTimeController screenTimeController;
   final MessengerAlertController messengerAlertController;
 
@@ -117,6 +134,7 @@ final class AppCompositionRoot {
     await notesController.initialize();
     shellController.start();
     mediaController.startPolling();
+    unawaited(notificationsController.initialize());
     unawaited(screenTimeController.start());
     messengerAlertController.startPolling();
   }
@@ -125,6 +143,7 @@ final class AppCompositionRoot {
   void dispose() {
     messengerAlertController.dispose();
     screenTimeController.dispose();
+    notificationsController.dispose();
     notesController.dispose();
     calendarController.dispose();
     stopwatchController.dispose();

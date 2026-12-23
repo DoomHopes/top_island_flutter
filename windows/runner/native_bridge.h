@@ -36,15 +36,19 @@ class NativeBridge {
 
   void PostToUiThread(std::function<void()> callback);
 
-  // Асинхронные SMTC-методы (работают в MTA-потоке C++/WinRT).
+  // Асинхронные SMTC и Notification Listener методы (MTA-поток C++/WinRT).
   flutter::EncodableValue FetchCurrentMediaTrack();
   bool ExecuteMediaCommand(const std::string& command);
+  std::string CheckNotificationAccessStatus();
+  flutter::EncodableValue PollSystemNotifications(bool remove_from_action_center,
+                                                  bool only_messengers);
 
   // Синхронные Win32-методы.
   flutter::EncodableValue GetActiveAppInfo();
   bool IsFullscreenActive();
   flutter::EncodableValue PollMessengerWindows();
   bool FocusWindowByHandle(int64_t hwnd_value);
+  bool OpenOrFocusApp(const std::string& kind, int64_t hwnd_value);
   bool TrySetSystemDnd(bool enabled);
   bool IsRunOnStartupEnabled();
   bool SetRunOnStartup(bool enabled);

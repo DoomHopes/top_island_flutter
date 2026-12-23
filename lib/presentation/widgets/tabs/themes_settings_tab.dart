@@ -18,6 +18,8 @@ class ThemesSettingsTab extends StatelessWidget {
     required this.onAutoHideChanged,
     required this.onMessengerAlertsChanged,
     required this.onRunOnStartupChanged,
+    required this.onSuppressActionCenterChanged,
+    required this.onOnlyMessengerNotificationsChanged,
   });
 
   final IslandPalette palette;
@@ -30,6 +32,8 @@ class ThemesSettingsTab extends StatelessWidget {
   final ValueChanged<bool> onAutoHideChanged;
   final ValueChanged<bool> onMessengerAlertsChanged;
   final ValueChanged<bool> onRunOnStartupChanged;
+  final ValueChanged<bool> onSuppressActionCenterChanged;
+  final ValueChanged<bool> onOnlyMessengerNotificationsChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -141,9 +145,21 @@ class ThemesSettingsTab extends StatelessWidget {
           ),
           _SettingsToggleRow(
             palette: palette,
-            label: 'Оповещения Telegram и Discord',
+            label: 'Оповещения в острове',
             value: settings.messengerAlertsEnabled,
             onChanged: onMessengerAlertsChanged,
+          ),
+          _SettingsToggleRow(
+            palette: palette,
+            label: 'Убирать уведомления из бокового меню Windows',
+            value: settings.suppressWindowsActionCenter,
+            onChanged: onSuppressActionCenterChanged,
+          ),
+          _SettingsToggleRow(
+            palette: palette,
+            label: 'Только Telegram и Discord',
+            value: settings.onlyMessengerNotifications,
+            onChanged: onOnlyMessengerNotificationsChanged,
           ),
           _SettingsToggleRow(
             palette: palette,

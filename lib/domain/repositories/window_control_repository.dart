@@ -1,4 +1,5 @@
 import '../../core/result/result.dart';
+import '../entities/messenger_alert.dart';
 
 /// Контракт управления прозрачным нативным окном острова и его областью кликов.
 abstract interface class WindowControlRepository {
@@ -17,6 +18,12 @@ abstract interface class WindowControlRepository {
 
   /// Переводит фокус на окно другого приложения по его `HWND`.
   Future<Result<void>> focusWindow(int hwnd);
+
+  /// Разворачивает или запускает Telegram / Discord (даже если свёрнут в трей или не запущен).
+  Future<Result<bool>> openOrFocusMessenger(
+    MessengerKind kind, {
+    int? hwnd,
+  });
 
   /// Воспроизводит системный звуковой сигнал (например, завершение таймера).
   Future<Result<void>> playAlertSound();

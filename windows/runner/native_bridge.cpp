@@ -1,15 +1,21 @@
 #include "native_bridge.h"
 
+#include <appmodel.h>
 #include <mmsystem.h>
 #include <psapi.h>
 #include <shellapi.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.UI.Notifications.Management.h>
+#include <winrt/Windows.UI.Notifications.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cwctype>
+#include <filesystem>
 #include <regex>
 #include <thread>
 
@@ -129,6 +135,124 @@ double GetDoubleArg(const EncodableMap& map, const std::string& key,
     return static_cast<double>(*l);
   }
   return fallback;
+}
+
+bool GetBoolArg(const EncodableMap& map, const std::string& key,
+                bool fallback = false) {
+  auto it = map.find(EncodableValue(key));
+  if (it == map.end()) {
+    return fallback;
+  }
+  if (const auto* b = std::get_if<bool>(&it->second)) {
+    return *b;
+  }
+  return fallback;
+}
+
+std::string GetStringArg(const EncodableMap& map, const std::string& key) {
+  auto it = map.find(EncodableValue(key));
+  if (it == map.end()) {
+    return "";
+  }
+  if (const auto* s = std::get_if<std::string>(&it->second)) {
+    return *s;
+  }
+  return "";
+}
+
+int64_t GetInt64Arg(const EncodableMap& map, const std::string& key) {
+  auto it = map.find(EncodableValue(key));
+  if (it == map.end()) {
+    return 0;
+  }
+  if (const auto* i64 = std::get_if<int64_t>(&it->second)) {
+    return *i64;
+  }
+  if (const auto* i32 = std::get_if<int32_t>(&it->second)) {
+    return static_cast<int64_t>(*i32);
+  }
+  return 0;
+}
+
+std::wstring GetEnvWide(const wchar_t* name) {
+  DWORD required = GetEnvironmentVariableW(name, nullptr, 0);
+  if (required == 0) {
+    return L"";
+  }
+  std::wstring value(required, L'\0');
+  DWORD written = GetEnvironmentVariableW(name, value.data(), required);
+  value.resize(written);
+  return value;
+}
+
+bool HasCurrentPackageIdentity() {
+  UINT32 length = 0;
+  const LONG rc = GetCurrentPackageFullName(&length, nullptr);
+  return rc == ERROR_INSUFFICIENT_BUFFER && length > 0;
+}
+
+std::string DetectMessengerKindFromApp(const std::string& app_name,
+                                       const std::string& app_id) {
+  const std::string combined = ToLowerAscii(app_name + " " + app_id);
+  if (combined.find("telegram") != std::string::npos ||
+      combined.find("ayugram") != std::string::npos ||
+      combined.find("unigram") != std::string::npos ||
+      combined.find("kotatogram") != std::string::npos) {
+    return "telegram";
+  }
+  if (combined.find("discord") != std::string::npos ||
+      combined.find("vesktop") != std::string::npos) {
+    return "discord";
+  }
+  return "";
+}
+
+bool LaunchExecutableIfExists(const std::wstring& exe_path,
+                              const std::wstring& args = L"") {
+  if (exe_path.empty() || !std::filesystem::exists(exe_path)) {
+    return false;
+  }
+  const HINSTANCE res = ShellExecuteW(
+      nullptr, L"open", exe_path.c_str(),
+      args.empty() ? nullptr : args.c_str(), nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool ForceBringWindowToForeground(HWND target) {
+  if (!target || !IsWindow(target)) {
+    return false;
+  }
+  if (IsIconic(target)) {
+    ShowWindow(target, SW_RESTORE);
+  } else {
+    ShowWindow(target, SW_SHOW);
+  }
+
+  AllowSetForegroundWindow(ASFW_ANY);
+  HWND current_fg = GetForegroundWindow();
+  const DWORD current_tid = GetCurrentThreadId();
+  const DWORD fg_tid =
+      current_fg ? GetWindowThreadProcessId(current_fg, nullptr) : 0;
+  const DWORD target_tid = GetWindowThreadProcessId(target, nullptr);
+
+  if (fg_tid != 0 && fg_tid != current_tid) {
+    AttachThreadInput(current_tid, fg_tid, TRUE);
+  }
+  if (target_tid != 0 && target_tid != current_tid) {
+    AttachThreadInput(current_tid, target_tid, TRUE);
+  }
+
+  BringWindowToTop(target);
+  const BOOL ok = SetForegroundWindow(target);
+
+  if (target_tid != 0 && target_tid != current_tid) {
+    AttachThreadInput(current_tid, target_tid, FALSE);
+  }
+  if (fg_tid != 0 && fg_tid != current_tid) {
+    AttachThreadInput(current_tid, fg_tid, FALSE);
+  }
+
+  return ok != FALSE;
 }
 
 struct MessengerEnumContext {
@@ -286,6 +410,64 @@ void NativeBridge::HandleMethodCall(
       hwnd_val = static_cast<int64_t>(*i32);
     }
     result->Success(EncodableValue(FocusWindowByHandle(hwnd_val)));
+    return;
+  }
+
+  if (method == "openOrFocusApp") {
+    const auto* args = std::get_if<EncodableMap>(call.arguments());
+    if (!args) {
+      result->Error("INVALID_ARGS", "Ожидалась карта параметров openOrFocusApp");
+      return;
+    }
+    const std::string kind = GetStringArg(*args, "kind");
+    const int64_t hwnd_val = GetInt64Arg(*args, "hwnd");
+    result->Success(EncodableValue(OpenOrFocusApp(kind, hwnd_val)));
+    return;
+  }
+
+  if (method == "getNotificationAccessStatus") {
+    auto shared_result =
+        std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+            std::move(result));
+    std::thread([this, shared_result]() {
+      if (destroyed_.load()) {
+        return;
+      }
+      const std::string status = CheckNotificationAccessStatus();
+      PostToUiThread([shared_result, status]() {
+        shared_result->Success(EncodableValue(status));
+      });
+    }).detach();
+    return;
+  }
+
+  if (method == "pollSystemNotifications") {
+    const auto* args = std::get_if<EncodableMap>(call.arguments());
+    const bool remove_from_ac =
+        args ? GetBoolArg(*args, "removeFromActionCenter", true) : true;
+    const bool only_messengers =
+        args ? GetBoolArg(*args, "onlyMessengers", false) : false;
+
+    auto shared_result =
+        std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+            std::move(result));
+    std::thread([this, remove_from_ac, only_messengers, shared_result]() {
+      if (destroyed_.load()) {
+        return;
+      }
+      EncodableValue payload =
+          PollSystemNotifications(remove_from_ac, only_messengers);
+      PostToUiThread([shared_result, payload = std::move(payload)]() {
+        shared_result->Success(payload);
+      });
+    }).detach();
+    return;
+  }
+
+  if (method == "openNotificationSettings") {
+    ShellExecuteW(nullptr, L"open", L"ms-settings:privacy-notifications",
+                  nullptr, nullptr, SW_SHOWNORMAL);
+    result->Success();
     return;
   }
 
@@ -642,13 +824,194 @@ bool NativeBridge::FocusWindowByHandle(int64_t hwnd_value) {
     return false;
   }
   HWND target = reinterpret_cast<HWND>(static_cast<intptr_t>(hwnd_value));
-  if (!IsWindow(target)) {
-    return false;
+  return ForceBringWindowToForeground(target);
+}
+
+bool NativeBridge::OpenOrFocusApp(const std::string& kind, int64_t hwnd_value) {
+  // 1. Если есть валидное видимое или свёрнутое окно — поднимаем его на передний план.
+  if (hwnd_value != 0) {
+    HWND target = reinterpret_cast<HWND>(static_cast<intptr_t>(hwnd_value));
+    if (IsWindow(target) && (IsWindowVisible(target) || IsIconic(target))) {
+      if (ForceBringWindowToForeground(target)) {
+        return true;
+      }
+    }
   }
-  if (IsIconic(target)) {
-    ShowWindow(target, SW_RESTORE);
+
+  // 2. Иначе запускаем/разворачиваем из трея через исполняемый файл или URI-схему.
+  const std::wstring appdata = GetEnvWide(L"APPDATA");
+  const std::wstring localappdata = GetEnvWide(L"LOCALAPPDATA");
+
+  if (kind == "telegram") {
+    if (LaunchExecutableIfExists(appdata + L"\\Telegram Desktop\\Telegram.exe")) {
+      return true;
+    }
+    if (LaunchExecutableIfExists(localappdata + L"\\Telegram Desktop\\Telegram.exe")) {
+      return true;
+    }
+    if (LaunchExecutableIfExists(localappdata + L"\\AyuGram Desktop\\AyuGram.exe")) {
+      return true;
+    }
+    const HINSTANCE uri_res = ShellExecuteW(
+        nullptr, L"open", L"tg://", nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(uri_res) > 32;
   }
-  return SetForegroundWindow(target) != FALSE;
+
+  if (kind == "discord") {
+    if (LaunchExecutableIfExists(localappdata + L"\\Discord\\Update.exe",
+                                 L"--processStart Discord.exe")) {
+      return true;
+    }
+    if (LaunchExecutableIfExists(localappdata + L"\\Vesktop\\Vesktop.exe")) {
+      return true;
+    }
+    const HINSTANCE uri_res = ShellExecuteW(
+        nullptr, L"open", L"discord://", nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(uri_res) > 32;
+  }
+
+  return FocusWindowByHandle(hwnd_value);
+}
+
+std::string NativeBridge::CheckNotificationAccessStatus() {
+  if (!HasCurrentPackageIdentity()) {
+    return "noPackageIdentity";
+  }
+
+  try {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  } catch (...) {
+  }
+
+  try {
+    using namespace winrt::Windows::UI::Notifications::Management;
+    auto listener = UserNotificationListener::Current();
+    if (!listener) {
+      return "unspecified";
+    }
+    auto op = listener.RequestAccessAsync();
+    if (!op) {
+      return "unspecified";
+    }
+    const auto status = op.get();
+    switch (status) {
+      case UserNotificationListenerAccessStatus::Allowed:
+        return "allowed";
+      case UserNotificationListenerAccessStatus::Denied:
+        return "denied";
+      default:
+        return "unspecified";
+    }
+  } catch (...) {
+    return "unspecified";
+  }
+}
+
+EncodableValue NativeBridge::PollSystemNotifications(
+    bool remove_from_action_center, bool only_messengers) {
+  EncodableList list;
+  if (!HasCurrentPackageIdentity()) {
+    return EncodableValue(std::move(list));
+  }
+
+  try {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  } catch (...) {
+  }
+
+  try {
+    using namespace winrt::Windows::UI::Notifications;
+    using namespace winrt::Windows::UI::Notifications::Management;
+
+    auto listener = UserNotificationListener::Current();
+    if (!listener) {
+      return EncodableValue(std::move(list));
+    }
+    if (listener.GetAccessStatus() !=
+        UserNotificationListenerAccessStatus::Allowed) {
+      return EncodableValue(std::move(list));
+    }
+
+    auto op = listener.GetNotificationsAsync(NotificationKinds::Toast);
+    if (!op) {
+      return EncodableValue(std::move(list));
+    }
+    auto notifications = op.get();
+    if (!notifications) {
+      return EncodableValue(std::move(list));
+    }
+
+    for (const auto& notif : notifications) {
+      try {
+        const uint32_t id = notif.Id();
+        std::string app_name;
+        std::string app_id;
+
+        if (auto app_info = notif.AppInfo()) {
+          app_id = WideToUtf8(app_info.AppUserModelId().c_str());
+          if (auto display = app_info.DisplayInfo()) {
+            app_name = WideToUtf8(display.DisplayName().c_str());
+          }
+        }
+
+        const std::string messenger_kind =
+            DetectMessengerKindFromApp(app_name, app_id);
+        if (only_messengers && messenger_kind.empty()) {
+          continue;
+        }
+
+        std::string title;
+        std::string body;
+        if (auto inner = notif.Notification()) {
+          if (auto visual = inner.Visual()) {
+            if (auto binding = visual.GetBinding(
+                    KnownNotificationBindings::ToastGeneric())) {
+              auto texts = binding.GetTextElements();
+              uint32_t idx = 0;
+              for (const auto& text_el : texts) {
+                const std::string line = WideToUtf8(text_el.Text().c_str());
+                if (line.empty()) continue;
+                if (idx == 0) {
+                  title = line;
+                } else {
+                  if (!body.empty()) body += " · ";
+                  body += line;
+                }
+                ++idx;
+              }
+            }
+          }
+        }
+
+        const auto created = notif.CreationTime();
+        const auto sys_time = winrt::clock::to_sys(created);
+        const int64_t epoch_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                sys_time.time_since_epoch())
+                .count();
+
+        EncodableMap item;
+        item[EncodableValue("id")] = EncodableValue(static_cast<int64_t>(id));
+        item[EncodableValue("appName")] =
+            EncodableValue(app_name.empty() ? "Windows" : app_name);
+        item[EncodableValue("appId")] = EncodableValue(app_id);
+        item[EncodableValue("title")] = EncodableValue(title);
+        item[EncodableValue("body")] = EncodableValue(body);
+        item[EncodableValue("receivedAtMs")] = EncodableValue(epoch_ms);
+        item[EncodableValue("messengerKind")] = EncodableValue(messenger_kind);
+        list.push_back(EncodableValue(std::move(item)));
+
+        // Убираем перехваченное уведомление из бокового меню Windows.
+        if (remove_from_action_center) {
+          listener.RemoveNotification(id);
+        }
+      } catch (...) {
+      }
+    }
+  } catch (...) {
+  }
+
+  return EncodableValue(std::move(list));
 }
 
 bool NativeBridge::TrySetSystemDnd(bool enabled) {

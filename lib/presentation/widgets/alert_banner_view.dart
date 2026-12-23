@@ -33,6 +33,22 @@ class AlertBannerView extends StatelessWidget {
           alert.title,
           alert.subtitle,
         ),
+      SystemNotificationBanner(:final notification) => (
+          switch (notification.messengerKind) {
+            MessengerKind.telegram => Icons.send_rounded,
+            MessengerKind.discord => Icons.forum_rounded,
+            null => Icons.notifications_rounded,
+          },
+          switch (notification.messengerKind) {
+            MessengerKind.telegram => const Color(0xFF2AABEE),
+            MessengerKind.discord => const Color(0xFF5865F2),
+            null => palette.accent,
+          },
+          notification.title,
+          notification.body.isNotEmpty
+              ? notification.body
+              : notification.appName,
+        ),
       TimerFinishedBanner() => (
           Icons.alarm_on_rounded,
           palette.success,

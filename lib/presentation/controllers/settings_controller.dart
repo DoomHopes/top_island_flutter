@@ -123,4 +123,18 @@ final class SettingsController extends ChangeNotifier {
     notifyListeners();
     await _settingsRepository.saveSettings(_settings);
   }
+
+  /// Включает или отключает автоматическое удаление перехваченных уведомлений из бокового меню Windows.
+  Future<void> setSuppressWindowsActionCenter(bool value) async {
+    _settings = _settings.copyWith(suppressWindowsActionCenter: value);
+    notifyListeners();
+    await _settingsRepository.saveSettings(_settings);
+  }
+
+  /// Переключает фильтрацию уведомлений (только Telegram и Discord или все приложения ОС).
+  Future<void> setOnlyMessengerNotifications(bool value) async {
+    _settings = _settings.copyWith(onlyMessengerNotifications: value);
+    notifyListeners();
+    await _settingsRepository.saveSettings(_settings);
+  }
 }

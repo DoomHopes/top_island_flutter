@@ -12,6 +12,8 @@ final class IslandSettings {
     required this.messengerAlertsEnabled,
     required this.doNotDisturb,
     required this.runOnStartup,
+    required this.suppressWindowsActionCenter,
+    required this.onlyMessengerNotifications,
   });
 
   /// Настройки по умолчанию при первом запуске.
@@ -22,6 +24,8 @@ final class IslandSettings {
     messengerAlertsEnabled: true,
     doNotDisturb: false,
     runOnStartup: false,
+    suppressWindowsActionCenter: true,
+    onlyMessengerNotifications: false,
   );
 
   /// Настройки оформления и формы острова.
@@ -33,7 +37,7 @@ final class IslandSettings {
   /// Автоматически скрывать остров в играх и полноэкранных приложениях.
   final bool autoHideInFullscreen;
 
-  /// Показывать всплывающие оповещения из Telegram и Discord.
+  /// Показывать всплывающие оповещения в острове.
   final bool messengerAlertsEnabled;
 
   /// Включён ли режим «Не беспокоить».
@@ -42,6 +46,12 @@ final class IslandSettings {
   /// Запускать приложение автоматически при входе в Windows.
   final bool runOnStartup;
 
+  /// Убирать перехваченные уведомления из бокового меню (Центра уведомлений) Windows.
+  final bool suppressWindowsActionCenter;
+
+  /// Показывать и убирать только уведомления Telegram и Discord (иначе — все уведомления ОС).
+  final bool onlyMessengerNotifications;
+
   IslandSettings copyWith({
     IslandThemeConfig? themeConfig,
     bool? use24HourClock,
@@ -49,6 +59,8 @@ final class IslandSettings {
     bool? messengerAlertsEnabled,
     bool? doNotDisturb,
     bool? runOnStartup,
+    bool? suppressWindowsActionCenter,
+    bool? onlyMessengerNotifications,
   }) {
     return IslandSettings(
       themeConfig: themeConfig ?? this.themeConfig,
@@ -59,6 +71,10 @@ final class IslandSettings {
           messengerAlertsEnabled ?? this.messengerAlertsEnabled,
       doNotDisturb: doNotDisturb ?? this.doNotDisturb,
       runOnStartup: runOnStartup ?? this.runOnStartup,
+      suppressWindowsActionCenter:
+          suppressWindowsActionCenter ?? this.suppressWindowsActionCenter,
+      onlyMessengerNotifications:
+          onlyMessengerNotifications ?? this.onlyMessengerNotifications,
     );
   }
 }

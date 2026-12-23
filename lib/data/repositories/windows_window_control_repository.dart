@@ -1,4 +1,5 @@
 import '../../core/result/result.dart';
+import '../../domain/entities/messenger_alert.dart';
 import '../../domain/repositories/window_control_repository.dart';
 import '../datasources/windows_native_datasource.dart';
 
@@ -40,6 +41,25 @@ final class WindowsWindowControlRepository implements WindowControlRepository {
   Future<Result<void>> focusWindow(int hwnd) async {
     final result = await _nativeDataSource.invoke<bool>('focusWindow', hwnd);
     return result.map((_) {});
+  }
+
+  @override
+  Future<Result<bool>> openOrFocusMessenger(
+    MessengerKind kind, {
+    int? hwnd,
+  }) async {
+    final kindName = switch (kind) {
+      MessengerKind.telegram => 'telegram',
+      MessengerKind.discord => 'discord',
+    };
+    final result = await _nativeDataSource.invoke<bool>(
+      'openOrFocusApp',
+      <String, Object>{
+        'kind': kindName,
+        'hwnd': hwnd ?? 0,
+      },
+    );
+    return result.map((value) => value ?? false);
   }
 
   @override

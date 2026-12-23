@@ -14,8 +14,13 @@ final class _FakeNativeDataSource implements NativeBridgeDataSource {
   @override
   Future<Result<T?>> invoke<T>(String method, [Object? arguments]) async {
     invokedMethods.add(method);
-    if (method == 'setRunOnStartup' || method == 'setSystemDnd') {
+    if (method == 'setRunOnStartup' ||
+        method == 'setSystemDnd' ||
+        method == 'openOrFocusApp') {
       return Success<T?>(true as T?);
+    }
+    if (method == 'getNotificationAccessStatus') {
+      return Success<T?>('allowed' as T?);
     }
     return const Success<Never?>(null) as Result<T?>;
   }
@@ -61,6 +66,14 @@ void main() {
     await tester.pumpWidget(TopIslandApp(root: root));
     await tester.pumpAndSettle();
 
+    // Вкладка «Заметки» скрыта из верхней панели.
+    expect(find.byIcon(Icons.sticky_note_2_rounded), findsNothing);
+
+    // Нажатие на Telegram на главном экране вызывает openOrFocusApp.
+    await tester.tap(find.text('Telegram'));
+    await tester.pumpAndSettle();
+    expect(fakeNative.invokedMethods, contains('openOrFocusApp'));
+
     // Проверяем переключение DND одним кликом.
     expect(root.settingsController.settings.doNotDisturb, isFalse);
     await tester.tap(find.text('DND'));
@@ -84,13 +97,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Круг'), findsOneWidget);
 
-    // Переходим на вкладку Заметки и добавляем заметку.
-    root.shellController.selectTab(IslandTab.notes);
+    // Переходим на вкладку Уведомления.
+    await root.notificationsController.refreshAccessStatus();
+    root.shellController.selectTab(IslandTab.notifications);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Сделать сборку');
-    await tester.tap(find.byIcon(Icons.add_rounded));
-    await tester.pumpAndSettle();
-    expect(find.text('Сделать сборку'), findsOneWidget);
+    expect(find.text('Уведомления (0)'), findsOneWidget);
 
     // Переходим на вкладку Темы, меняем пресет и включаем автозапуск.
     root.shellController.selectTab(IslandTab.themes);

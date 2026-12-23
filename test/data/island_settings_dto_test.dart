@@ -18,6 +18,8 @@ void main() {
         messengerAlertsEnabled: false,
         doNotDisturb: true,
         runOnStartup: true,
+        suppressWindowsActionCenter: false,
+        onlyMessengerNotifications: true,
       );
 
       final json = IslandSettingsDto.toJson(original);
@@ -32,6 +34,8 @@ void main() {
       expect(restored.messengerAlertsEnabled, isFalse);
       expect(restored.doNotDisturb, isTrue);
       expect(restored.runOnStartup, isTrue);
+      expect(restored.suppressWindowsActionCenter, isFalse);
+      expect(restored.onlyMessengerNotifications, isTrue);
     });
 
     test('безопасно откатывается к значениям по умолчанию при битых полях', () {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../domain/entities/messenger_alert.dart';
+import '../../domain/entities/system_notification.dart';
 import '../../domain/repositories/fullscreen_detector_repository.dart';
 import '../../domain/repositories/window_control_repository.dart';
 
@@ -11,23 +12,32 @@ enum IslandTab {
   home,
   calendar,
   timer,
+  notifications,
   notes,
   screenTime,
   themes,
 }
 
-/// Состояние всплывающего баннера острова (мессенджер или завершение таймера).
+/// Состояние всплывающего баннера острова (уведомление, мессенджер или таймер).
 @immutable
 sealed class IslandBanner {
   const IslandBanner();
 }
 
-/// Баннер нового сообщения из Telegram или Discord.
+/// Баннер нового сообщения из Telegram или Discord (через мониторинг окон).
 @immutable
 final class MessengerIslandBanner extends IslandBanner {
   const MessengerIslandBanner(this.alert);
 
   final MessengerAlert alert;
+}
+
+/// Баннер перехваченного системного уведомления Windows с текстом сообщения.
+@immutable
+final class SystemNotificationBanner extends IslandBanner {
+  const SystemNotificationBanner(this.notification);
+
+  final SystemNotification notification;
 }
 
 /// Баннер завершения таймера обратного отсчёта.
@@ -135,6 +145,15 @@ final class IslandShellController extends ChangeNotifier {
     _showBanner(MessengerIslandBanner(alert));
   }
 
+  /// Показывает всплывающий баннер системного уведомления Windows с текстом.
+  void showSystemNotification(SystemNotification notification) {
+    if (_isDoNotDisturbEnabled() || _isHiddenByFullscreen) return;
+    _showBanner(
+      SystemNotificationBanner(notification),
+      duration: const Duration(seconds: 6),
+    );
+  }
+
   /// Показывает баннер завершения таймера и проигрывает системный звук (если не DND).
   void showTimerFinishedAlert() {
     if (_isDoNotDisturbEnabled()) return;
@@ -142,13 +161,25 @@ final class IslandShellController extends ChangeNotifier {
     _showBanner(const TimerFinishedBanner(), duration: const Duration(seconds: 7));
   }
 
-  /// Обрабатывает клик по баннеру (переход к окну мессенджера или вкладке таймера).
+  /// Обрабатывает клик по баннеру (открытие приложения или нужной вкладки).
   Future<void> handleBannerTap() async {
     final banner = _activeBanner;
     dismissBanner();
     switch (banner) {
       case MessengerIslandBanner(:final alert):
-        await _windowControlRepository.focusWindow(alert.hwnd);
+        await _windowControlRepository.openOrFocusMessenger(
+          alert.kind,
+          hwnd: alert.hwnd,
+        );
+      case SystemNotificationBanner(:final notification):
+        final kind = notification.messengerKind;
+        if (kind != null) {
+          await _windowControlRepository.openOrFocusMessenger(kind);
+        } else {
+          _activeTab = IslandTab.notifications;
+          _isExpanded = true;
+          notifyListeners();
+        }
       case TimerFinishedBanner():
         _activeTab = IslandTab.timer;
         _isExpanded = true;
@@ -190,6 +221,10 @@ final class IslandShellController extends ChangeNotifier {
   /// Переводит фокус Windows на стороннее окно по его `HWND`.
   Future<void> focusExternalWindow(int hwnd) =>
       _windowControlRepository.focusWindow(hwnd);
+
+  /// Разворачивает или запускает Telegram / Discord (включая свёрнутые в трей).
+  Future<void> openOrFocusMessenger(MessengerKind kind, {int? hwnd}) =>
+      _windowControlRepository.openOrFocusMessenger(kind, hwnd: hwnd);
 
   /// Завершает приложение.
   Future<void> quit() => _windowControlRepository.quitApplication();

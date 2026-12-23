@@ -6,6 +6,7 @@ import '../theme/island_theme_presets.dart';
 import 'tabs/calendar_tab.dart';
 import 'tabs/home_media_tab.dart';
 import 'tabs/notes_tab.dart';
+import 'tabs/notifications_tab.dart';
 import 'tabs/screen_time_tab.dart';
 import 'tabs/themes_settings_tab.dart';
 import 'tabs/timer_stopwatch_tab.dart';
@@ -34,6 +35,7 @@ class ExpandedIslandView extends StatelessWidget {
             palette: palette,
             activeTab: shell.activeTab,
             doNotDisturb: settings.doNotDisturb,
+            notificationsCount: root.notificationsController.count,
             onSelectTab: shell.selectTab,
             onToggleDnd: root.settingsController.toggleDoNotDisturb,
           ),
@@ -55,6 +57,7 @@ class _ExpandedTopBar extends StatelessWidget {
     required this.palette,
     required this.activeTab,
     required this.doNotDisturb,
+    required this.notificationsCount,
     required this.onSelectTab,
     required this.onToggleDnd,
   });
@@ -62,6 +65,7 @@ class _ExpandedTopBar extends StatelessWidget {
   final IslandPalette palette;
   final IslandTab activeTab;
   final bool doNotDisturb;
+  final int notificationsCount;
   final ValueChanged<IslandTab> onSelectTab;
   final VoidCallback onToggleDnd;
 
@@ -92,11 +96,15 @@ class _ExpandedTopBar extends StatelessWidget {
         ),
         _TabPillButton(
           palette: palette,
-          icon: Icons.sticky_note_2_rounded,
-          label: 'Заметки',
-          selected: activeTab == IslandTab.notes,
-          onTap: () => onSelectTab(IslandTab.notes),
+          icon: Icons.notifications_rounded,
+          label: notificationsCount > 0
+              ? 'Уведомления ($notificationsCount)'
+              : 'Уведомления',
+          selected: activeTab == IslandTab.notifications,
+          badgeCount: notificationsCount,
+          onTap: () => onSelectTab(IslandTab.notifications),
         ),
+        // Вкладка «Заметки» временно скрыта из панели по запросу пользователя.
         _TabPillButton(
           palette: palette,
           icon: Icons.bar_chart_rounded,
@@ -129,6 +137,7 @@ class _TabPillButton extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.badgeCount = 0,
   });
 
   final IslandPalette palette;
@@ -136,6 +145,7 @@ class _TabPillButton extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
@@ -159,6 +169,24 @@ class _TabPillButton extends StatelessWidget {
                   size: 15,
                   color: selected ? palette.accent : palette.textSecondary,
                 ),
+                if (!selected && badgeCount > 0) ...<Widget>[
+                  const SizedBox(width: 3),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: palette.accent,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '$badgeCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
                 if (selected) ...<Widget>[
                   const SizedBox(width: 5),
                   Text(
@@ -256,7 +284,8 @@ class _ActiveTabBody extends StatelessWidget {
           track: root.mediaController.track,
           messengerWindows: root.messengerAlertController.windows,
           onCommand: root.mediaController.sendCommand,
-          onFocusMessenger: shell.focusExternalWindow,
+          onOpenMessenger: (kind, hwnd) =>
+              shell.openOrFocusMessenger(kind, hwnd: hwnd),
         ),
       IslandTab.calendar => CalendarTab(
           palette: palette,
@@ -279,6 +308,18 @@ class _ActiveTabBody extends StatelessWidget {
           onToggleStopwatch: root.stopwatchController.toggleStartPause,
           onLapStopwatch: root.stopwatchController.recordLap,
           onResetStopwatch: root.stopwatchController.reset,
+        ),
+      IslandTab.notifications => NotificationsTab(
+          palette: palette,
+          accessStatus: root.notificationsController.accessStatus,
+          notifications: root.notificationsController.history,
+          suppressWindowsActionCenter:
+              settingsCtrl.settings.suppressWindowsActionCenter,
+          onOpenMessenger: (kind) => shell.openOrFocusMessenger(kind),
+          onDismissNotification: root.notificationsController.dismissItem,
+          onClearAll: root.notificationsController.clearAll,
+          onRefreshAccess: root.notificationsController.refreshAccessStatus,
+          onOpenSystemSettings: root.notificationsController.openSystemSettings,
         ),
       IslandTab.notes => NotesTab(
           palette: palette,
@@ -304,6 +345,10 @@ class _ActiveTabBody extends StatelessWidget {
           onAutoHideChanged: settingsCtrl.setAutoHideInFullscreen,
           onMessengerAlertsChanged: settingsCtrl.setMessengerAlertsEnabled,
           onRunOnStartupChanged: settingsCtrl.setRunOnStartup,
+          onSuppressActionCenterChanged:
+              settingsCtrl.setSuppressWindowsActionCenter,
+          onOnlyMessengerNotificationsChanged:
+              settingsCtrl.setOnlyMessengerNotifications,
         ),
     };
   }

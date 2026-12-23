@@ -15,7 +15,7 @@ class HomeMediaTab extends StatelessWidget {
     required this.track,
     required this.messengerWindows,
     required this.onCommand,
-    required this.onFocusMessenger,
+    required this.onOpenMessenger,
   });
 
   final IslandPalette palette;
@@ -24,7 +24,7 @@ class HomeMediaTab extends StatelessWidget {
   final MediaTrack track;
   final List<MessengerWindowState> messengerWindows;
   final ValueChanged<MediaCommand> onCommand;
-  final ValueChanged<int> onFocusMessenger;
+  final void Function(MessengerKind kind, int? hwnd) onOpenMessenger;
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +47,7 @@ class HomeMediaTab extends StatelessWidget {
           _MessengerQuickStrip(
             palette: palette,
             windows: messengerWindows,
-            onFocusMessenger: onFocusMessenger,
+            onOpenMessenger: onOpenMessenger,
           ),
         ],
       ),
@@ -324,12 +324,12 @@ class _MessengerQuickStrip extends StatelessWidget {
   const _MessengerQuickStrip({
     required this.palette,
     required this.windows,
-    required this.onFocusMessenger,
+    required this.onOpenMessenger,
   });
 
   final IslandPalette palette;
   final List<MessengerWindowState> windows;
-  final ValueChanged<int> onFocusMessenger;
+  final void Function(MessengerKind kind, int? hwnd) onOpenMessenger;
 
   @override
   Widget build(BuildContext context) {
@@ -345,9 +345,10 @@ class _MessengerQuickStrip extends StatelessWidget {
             color: const Color(0xFF2AABEE),
             icon: Icons.send_rounded,
             state: telegram,
-            onTap: telegram == null
-                ? null
-                : () => onFocusMessenger(telegram.hwnd),
+            onTap: () => onOpenMessenger(
+              MessengerKind.telegram,
+              telegram?.hwnd,
+            ),
           ),
         ),
         const SizedBox(width: 8),
@@ -358,8 +359,10 @@ class _MessengerQuickStrip extends StatelessWidget {
             color: const Color(0xFF5865F2),
             icon: Icons.forum_rounded,
             state: discord,
-            onTap:
-                discord == null ? null : () => onFocusMessenger(discord.hwnd),
+            onTap: () => onOpenMessenger(
+              MessengerKind.discord,
+              discord?.hwnd,
+            ),
           ),
         ),
       ],
