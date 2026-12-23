@@ -116,5 +116,14 @@ void main() {
     await root.settingsController.setRunOnStartup(true);
     expect(root.settingsController.settings.runOnStartup, isTrue);
     expect(fakeNative.invokedMethods, contains('setRunOnStartup'));
+
+    // Проверяем плавное сворачивание без RenderFlex overflow на промежуточных кадрах.
+    root.shellController.scheduleCollapse();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pumpAndSettle();
+    expect(root.shellController.isExpanded, isFalse);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -60,11 +60,24 @@ final class IslandShellController extends ChangeNotifier {
   final bool Function() _isAutoHideEnabled;
   final bool Function() _isDoNotDisturbEnabled;
 
+  static const List<IslandTab> _tabOrder = <IslandTab>[
+    IslandTab.home,
+    IslandTab.calendar,
+    IslandTab.timer,
+    IslandTab.notifications,
+    IslandTab.notes,
+    IslandTab.screenTime,
+    IslandTab.themes,
+  ];
+
   bool _isExpanded = false;
   bool _isHiddenByFullscreen = false;
   IslandTab _activeTab = IslandTab.home;
+  int _tabSlideDirection = 1;
   bool _isStopwatchSubtab = false;
   IslandBanner? _activeBanner;
+  Duration _bannerDuration = const Duration(seconds: 5);
+  int _bannerSequence = 0;
   DateTime _now = DateTime.now();
 
   Timer? _clockTimer;
@@ -84,6 +97,15 @@ final class IslandShellController extends ChangeNotifier {
 
   /// Текущая активная вкладка раскрытого острова.
   IslandTab get activeTab => _activeTab;
+
+  /// Направление горизонтальной анимации при смене вкладки (`+1` вправо, `-1` влево).
+  int get tabSlideDirection => _tabSlideDirection;
+
+  /// Длительность показа текущего баннера уведомления.
+  Duration get bannerDuration => _bannerDuration;
+
+  /// Счётчик показанных баннеров (используется как ключ для перезапуска анимации).
+  int get bannerSequence => _bannerSequence;
 
   /// Открыт ли подрежим секундомера на вкладке таймера.
   bool get isStopwatchSubtab => _isStopwatchSubtab;
@@ -132,9 +154,12 @@ final class IslandShellController extends ChangeNotifier {
     });
   }
 
-  /// Переключает активную вкладку раскрытого острова.
+  /// Переключает активную вкладку раскрытого острова и сохраняет направление перехода.
   void selectTab(IslandTab tab) {
     if (_activeTab == tab) return;
+    final oldIdx = _tabOrder.indexOf(_activeTab);
+    final newIdx = _tabOrder.indexOf(tab);
+    _tabSlideDirection = newIdx >= oldIdx ? 1 : -1;
     _activeTab = tab;
     notifyListeners();
   }
@@ -235,6 +260,8 @@ final class IslandShellController extends ChangeNotifier {
   }) {
     _bannerAutoDismissTimer?.cancel();
     _activeBanner = banner;
+    _bannerDuration = duration;
+    _bannerSequence += 1;
     notifyListeners();
     _bannerAutoDismissTimer = Timer(duration, dismissBanner);
   }

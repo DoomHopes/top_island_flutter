@@ -151,54 +151,71 @@ class _TabPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(right: 4),
-      child: Material(
-        color: selected
-            ? palette.accent.withValues(alpha: 0.22)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: selected
+              ? palette.accent.withValues(alpha: 0.22)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  icon,
-                  size: 15,
-                  color: selected ? palette.accent : palette.textSecondary,
-                ),
-                if (!selected && badgeCount > 0) ...<Widget>[
-                  const SizedBox(width: 3),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    decoration: BoxDecoration(
-                      color: palette.accent,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '$badgeCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        icon,
+                        size: 15,
+                        color:
+                            selected ? palette.accent : palette.textSecondary,
                       ),
-                    ),
+                      if (!selected && badgeCount > 0) ...<Widget>[
+                        const SizedBox(width: 3),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: palette.accent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '$badgeCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (selected) ...<Widget>[
+                        const SizedBox(width: 5),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-                if (selected) ...<Widget>[
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: palette.textPrimary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ],
+                ),
+              ),
             ),
           ),
         ),
@@ -275,9 +292,11 @@ class _ActiveTabBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final shell = root.shellController;
     final settingsCtrl = root.settingsController;
+    final direction = shell.tabSlideDirection;
 
-    return switch (shell.activeTab) {
+    final Widget tabContent = switch (shell.activeTab) {
       IslandTab.home => HomeMediaTab(
+          key: const ValueKey<IslandTab>(IslandTab.home),
           palette: palette,
           now: shell.now,
           use24HourClock: settingsCtrl.settings.use24HourClock,
@@ -288,6 +307,7 @@ class _ActiveTabBody extends StatelessWidget {
               shell.openOrFocusMessenger(kind, hwnd: hwnd),
         ),
       IslandTab.calendar => CalendarTab(
+          key: const ValueKey<IslandTab>(IslandTab.calendar),
           palette: palette,
           month: root.calendarController.currentMonth,
           isCurrentMonth: root.calendarController.isCurrentMonthVisible,
@@ -296,6 +316,7 @@ class _ActiveTabBody extends StatelessWidget {
           onGoToToday: root.calendarController.goToToday,
         ),
       IslandTab.timer => TimerStopwatchTab(
+          key: const ValueKey<IslandTab>(IslandTab.timer),
           palette: palette,
           isStopwatchMode: shell.isStopwatchSubtab,
           onModeChanged: shell.setStopwatchSubtab,
@@ -310,6 +331,7 @@ class _ActiveTabBody extends StatelessWidget {
           onResetStopwatch: root.stopwatchController.reset,
         ),
       IslandTab.notifications => NotificationsTab(
+          key: const ValueKey<IslandTab>(IslandTab.notifications),
           palette: palette,
           accessStatus: root.notificationsController.accessStatus,
           notifications: root.notificationsController.history,
@@ -322,6 +344,7 @@ class _ActiveTabBody extends StatelessWidget {
           onOpenSystemSettings: root.notificationsController.openSystemSettings,
         ),
       IslandTab.notes => NotesTab(
+          key: const ValueKey<IslandTab>(IslandTab.notes),
           palette: palette,
           notes: root.notesController.notes,
           onAddNote: root.notesController.addNote,
@@ -330,11 +353,13 @@ class _ActiveTabBody extends StatelessWidget {
           onClearCompleted: root.notesController.clearCompleted,
         ),
       IslandTab.screenTime => ScreenTimeTab(
+          key: const ValueKey<IslandTab>(IslandTab.screenTime),
           palette: palette,
           summary: root.screenTimeController.summary,
           onResetToday: root.screenTimeController.resetToday,
         ),
       IslandTab.themes => ThemesSettingsTab(
+          key: const ValueKey<IslandTab>(IslandTab.themes),
           palette: palette,
           settings: settingsCtrl.settings,
           onSelectPreset: settingsCtrl.selectThemePreset,
@@ -351,5 +376,28 @@ class _ActiveTabBody extends StatelessWidget {
               settingsCtrl.setOnlyMessengerNotifications,
         ),
     };
+
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) {
+          final isIncoming = child.key == ValueKey<IslandTab>(shell.activeTab);
+          final beginOffset = isIncoming
+              ? Offset(0.16 * direction, 0)
+              : Offset(-0.12 * direction, 0);
+          final slide = Tween<Offset>(
+            begin: beginOffset,
+            end: Offset.zero,
+          ).animate(animation);
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(position: slide, child: child),
+          );
+        },
+        child: tabContent,
+      ),
+    );
   }
 }

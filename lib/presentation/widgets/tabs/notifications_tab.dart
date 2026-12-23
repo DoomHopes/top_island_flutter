@@ -171,13 +171,28 @@ class _NotificationsFeed extends StatelessWidget {
       separatorBuilder: (_, _) => const SizedBox(height: 6),
       itemBuilder: (context, index) {
         final item = notifications[index];
-        return _NotificationCard(
-          palette: palette,
-          item: item,
-          onTap: item.messengerKind != null
-              ? () => onOpenMessenger(item.messengerKind!)
-              : null,
-          onDismiss: () => onDismissNotification(item.id),
+        return TweenAnimationBuilder<double>(
+          key: ValueKey<int>(item.id),
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          builder: (context, value, child) {
+            return Opacity(
+              opacity: value,
+              child: Transform.translate(
+                offset: Offset(0, (1.0 - value) * -8),
+                child: child,
+              ),
+            );
+          },
+          child: _NotificationCard(
+            palette: palette,
+            item: item,
+            onTap: item.messengerKind != null
+                ? () => onOpenMessenger(item.messengerKind!)
+                : null,
+            onDismiss: () => onDismissNotification(item.id),
+          ),
         );
       },
     );

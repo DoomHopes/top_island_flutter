@@ -42,6 +42,7 @@ class CollapsedPillView extends StatelessWidget {
             doNotDisturb: doNotDisturb,
             unreadMessengersCount: unreadMessengersCount,
           ),
+          const SizedBox(width: 8),
           _RightClockCluster(
             palette: palette,
             now: now,
@@ -99,12 +100,16 @@ class _LeftStatusCluster extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              'Top Island',
-              style: TextStyle(
-                color: palette.textSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                'Top Island',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],

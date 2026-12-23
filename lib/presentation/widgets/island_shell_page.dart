@@ -6,8 +6,8 @@ import 'alert_banner_view.dart';
 import 'collapsed_pill_view.dart';
 import 'expanded_island_view.dart';
 
-/// Корневая оболочка динамического острова: управляет размерами, анимациями и click-through.
-class IslandShellPage extends StatelessWidget {
+/// Корневая оболочка динамического острова с пружинной анимацией открытия/закрытия.
+class IslandShellPage extends StatefulWidget {
   const IslandShellPage({
     super.key,
     required this.root,
@@ -16,7 +16,34 @@ class IslandShellPage extends StatelessWidget {
   final AppCompositionRoot root;
 
   @override
+  State<IslandShellPage> createState() => _IslandShellPageState();
+}
+
+class _IslandShellPageState extends State<IslandShellPage> {
+  double _lastSyncedWidth = 0;
+  double _lastSyncedHeight = 0;
+
+  void _syncRectImmediate({
+    required double left,
+    required double top,
+    required double width,
+    required double height,
+    required double cornerRadius,
+  }) {
+    _lastSyncedWidth = width;
+    _lastSyncedHeight = height;
+    widget.root.shellController.syncInteractiveRect(
+      left: left,
+      top: top,
+      width: width,
+      height: height,
+      cornerRadius: cornerRadius,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final root = widget.root;
     final listenable = Listenable.merge(<Listenable>[
       root.settingsController,
       root.shellController,
@@ -49,21 +76,29 @@ class IslandShellPage extends StatelessWidget {
               final hasTrack = root.mediaController.track.hasTrack;
               final banner = shell.activeBanner;
 
+              const double expandedWidth = 510;
+              const double expandedHeight = 368;
+              const double bannerWidth = 356;
+              const double bannerHeight = 62;
+              final double collapsedWidth =
+                  (hasTrack || hasActiveCounter) ? 316 : 244;
+              const double collapsedHeight = 38;
+
               final double targetWidth;
               final double targetHeight;
               final double cornerRadius;
 
               if (shell.isExpanded) {
-                targetWidth = 510;
-                targetHeight = 368;
+                targetWidth = expandedWidth;
+                targetHeight = expandedHeight;
                 cornerRadius = 26;
               } else if (banner != null) {
-                targetWidth = 340;
-                targetHeight = 58;
+                targetWidth = bannerWidth;
+                targetHeight = bannerHeight;
                 cornerRadius = 24;
               } else {
-                targetWidth = (hasTrack || hasActiveCounter) ? 316 : 244;
-                targetHeight = 38;
+                targetWidth = collapsedWidth;
+                targetHeight = collapsedHeight;
                 cornerRadius = 20;
               }
 
@@ -71,15 +106,23 @@ class IslandShellPage extends StatelessWidget {
               final double leftOffset =
                   ((constraints.maxWidth - targetWidth) / 2).clamp(0.0, 9999.0);
 
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                shell.syncInteractiveRect(
-                  left: leftOffset,
-                  top: topOffset,
-                  width: targetWidth,
-                  height: targetHeight,
-                  cornerRadius: cornerRadius,
-                );
-              });
+              // При расширении увеличиваем Win32-регион сразу, чтобы не обрезать анимацию;
+              // при сжатии сужаем регион в onEnd, чтобы анимация сворачивания прошла целиком.
+              final isGrowing = targetWidth > _lastSyncedWidth ||
+                  targetHeight > _lastSyncedHeight ||
+                  _lastSyncedWidth == 0;
+              if (isGrowing) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  _syncRectImmediate(
+                    left: leftOffset,
+                    top: topOffset,
+                    width: targetWidth,
+                    height: targetHeight,
+                    cornerRadius: cornerRadius,
+                  );
+                });
+              }
 
               final borderRadius = isNotch
                   ? BorderRadius.only(
@@ -88,8 +131,57 @@ class IslandShellPage extends StatelessWidget {
                     )
                   : BorderRadius.circular(cornerRadius);
 
-              final double innerWidth = targetWidth - 2;
-              final double innerHeight = targetHeight - 2;
+              final Color borderColor = (!shell.isExpanded && banner != null)
+                  ? AlertBannerView.accentColorFor(banner, palette)
+                      .withValues(alpha: 0.72)
+                  : palette.border;
+
+              // Каждое состояние держит собственный OverflowBox, чтобы уходящий виджет
+              // в AnimatedSwitcher не получал сжатые constraints при сворачивании.
+              final Widget activeChild;
+              if (shell.isExpanded) {
+                activeChild = _FixedStateViewport(
+                  key: const ValueKey<String>('island_expanded'),
+                  width: expandedWidth - 2,
+                  height: expandedHeight - 2,
+                  child: ExpandedIslandView(
+                    root: root,
+                    palette: palette,
+                  ),
+                );
+              } else if (banner != null) {
+                activeChild = _FixedStateViewport(
+                  key: ValueKey<String>('island_banner_${shell.bannerSequence}'),
+                  width: bannerWidth - 2,
+                  height: bannerHeight - 2,
+                  child: AlertBannerView(
+                    palette: palette,
+                    banner: banner,
+                    displayDuration: shell.bannerDuration,
+                    onTap: shell.handleBannerTap,
+                    onDismiss: shell.dismissBanner,
+                  ),
+                );
+              } else {
+                activeChild = _FixedStateViewport(
+                  key: const ValueKey<String>('island_collapsed'),
+                  width: collapsedWidth - 2,
+                  height: collapsedHeight - 2,
+                  child: CollapsedPillView(
+                    palette: palette,
+                    now: shell.now,
+                    use24HourClock: settings.use24HourClock,
+                    doNotDisturb: settings.doNotDisturb,
+                    track: root.mediaController.track,
+                    timerSession: root.timerController.session,
+                    stopwatchSession: root.stopwatchController.session,
+                    unreadMessengersCount:
+                        root.messengerAlertController.totalUnreadCount > 0
+                            ? root.messengerAlertController.totalUnreadCount
+                            : root.notificationsController.count,
+                  ),
+                );
+              }
 
               return Align(
                 alignment: Alignment.topCenter,
@@ -99,8 +191,22 @@ class IslandShellPage extends StatelessWidget {
                     onEnter: (_) => shell.expand(),
                     onExit: (_) => shell.scheduleCollapse(),
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
+                      duration: Duration(
+                        milliseconds: shell.isExpanded ? 290 : 230,
+                      ),
+                      curve: shell.isExpanded
+                          ? const Cubic(0.22, 1.0, 0.36, 1.0)
+                          : Curves.easeOutCubic,
+                      onEnd: () {
+                        if (!mounted) return;
+                        _syncRectImmediate(
+                          left: leftOffset,
+                          top: topOffset,
+                          width: targetWidth,
+                          height: targetHeight,
+                          cornerRadius: cornerRadius,
+                        );
+                      },
                       width: targetWidth,
                       height: targetHeight,
                       clipBehavior: Clip.antiAlias,
@@ -108,49 +214,35 @@ class IslandShellPage extends StatelessWidget {
                         color: palette.background,
                         borderRadius: borderRadius,
                         border: Border.all(
-                          color: palette.border,
-                          width: 1,
+                          color: borderColor,
+                          width: (!shell.isExpanded && banner != null) ? 1.5 : 1,
                         ),
                       ),
-                      child: OverflowBox(
-                        alignment: Alignment.topCenter,
-                        minWidth: innerWidth,
-                        maxWidth: innerWidth,
-                        minHeight: innerHeight,
-                        maxHeight: innerHeight,
-                        child: SizedBox(
-                          width: innerWidth,
-                          height: innerHeight,
-                          child: shell.isExpanded
-                              ? ExpandedIslandView(
-                                  root: root,
-                                  palette: palette,
-                                )
-                              : banner != null
-                                  ? AlertBannerView(
-                                      palette: palette,
-                                      banner: banner,
-                                      onTap: shell.handleBannerTap,
-                                      onDismiss: shell.dismissBanner,
-                                    )
-                                  : CollapsedPillView(
-                                      palette: palette,
-                                      now: shell.now,
-                                      use24HourClock: settings.use24HourClock,
-                                      doNotDisturb: settings.doNotDisturb,
-                                      track: root.mediaController.track,
-                                      timerSession: root.timerController.session,
-                                      stopwatchSession:
-                                          root.stopwatchController.session,
-                                      unreadMessengersCount: root
-                                              .messengerAlertController
-                                              .totalUnreadCount >
-                                          0
-                                          ? root.messengerAlertController
-                                              .totalUnreadCount
-                                          : root.notificationsController.count,
-                                    ),
-                        ),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          final slide = Tween<Offset>(
+                            begin: const Offset(0, -0.05),
+                            end: Offset.zero,
+                          ).animate(animation);
+                          final scale = Tween<double>(
+                            begin: 0.96,
+                            end: 1.0,
+                          ).animate(animation);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: slide,
+                              child: ScaleTransition(
+                                scale: scale,
+                                child: child,
+                              ),
+                            ),
+                          );
+                        },
+                        child: activeChild,
                       ),
                     ),
                   ),
@@ -159,6 +251,36 @@ class IslandShellPage extends StatelessWidget {
             },
           );
         },
+      ),
+    );
+  }
+}
+
+/// Фиксирует целевые размеры состояния острова, исключая overflow на промежуточных кадрах.
+class _FixedStateViewport extends StatelessWidget {
+  const _FixedStateViewport({
+    super.key,
+    required this.width,
+    required this.height,
+    required this.child,
+  });
+
+  final double width;
+  final double height;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return OverflowBox(
+      alignment: Alignment.topCenter,
+      minWidth: width,
+      maxWidth: width,
+      minHeight: height,
+      maxHeight: height,
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: child,
       ),
     );
   }
