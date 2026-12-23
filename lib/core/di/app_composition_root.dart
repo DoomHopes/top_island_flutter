@@ -2,17 +2,20 @@ import 'dart:async';
 
 import '../../data/datasources/local_json_storage_datasource.dart';
 import '../../data/datasources/windows_native_datasource.dart';
+import '../../data/repositories/local_notes_repository.dart';
 import '../../data/repositories/local_screen_time_repository.dart';
 import '../../data/repositories/local_settings_repository.dart';
 import '../../data/repositories/windows_dnd_repository.dart';
 import '../../data/repositories/windows_fullscreen_detector_repository.dart';
 import '../../data/repositories/windows_media_repository.dart';
 import '../../data/repositories/windows_messenger_monitor_repository.dart';
+import '../../data/repositories/windows_startup_repository.dart';
 import '../../data/repositories/windows_window_control_repository.dart';
 import '../../presentation/controllers/calendar_controller.dart';
 import '../../presentation/controllers/island_shell_controller.dart';
 import '../../presentation/controllers/media_controller.dart';
 import '../../presentation/controllers/messenger_alert_controller.dart';
+import '../../presentation/controllers/notes_controller.dart';
 import '../../presentation/controllers/screen_time_controller.dart';
 import '../../presentation/controllers/settings_controller.dart';
 import '../../presentation/controllers/stopwatch_controller.dart';
@@ -27,6 +30,7 @@ final class AppCompositionRoot {
     required this.timerController,
     required this.stopwatchController,
     required this.calendarController,
+    required this.notesController,
     required this.screenTimeController,
     required this.messengerAlertController,
   });
@@ -41,6 +45,8 @@ final class AppCompositionRoot {
 
     final settingsRepo = LocalSettingsRepository(storage);
     final dndRepo = WindowsDndRepository(native);
+    final startupRepo = WindowsStartupRepository(native);
+    final notesRepo = LocalNotesRepository(storage);
     final mediaRepo = WindowsMediaRepository(native);
     final windowRepo = WindowsWindowControlRepository(native);
     final fullscreenRepo = WindowsFullscreenDetectorRepository(native);
@@ -53,6 +59,7 @@ final class AppCompositionRoot {
     final settingsController = SettingsController(
       settingsRepository: settingsRepo,
       dndRepository: dndRepo,
+      startupRepository: startupRepo,
     );
 
     late final IslandShellController shellController;
@@ -69,6 +76,7 @@ final class AppCompositionRoot {
     );
     final stopwatchController = StopwatchController();
     final calendarController = CalendarController();
+    final notesController = NotesController(repository: notesRepo);
     final screenTimeController = ScreenTimeController(
       repository: screenTimeRepo,
     );
@@ -87,6 +95,7 @@ final class AppCompositionRoot {
       timerController: timerController,
       stopwatchController: stopwatchController,
       calendarController: calendarController,
+      notesController: notesController,
       screenTimeController: screenTimeController,
       messengerAlertController: messengerAlertController,
     );
@@ -98,12 +107,14 @@ final class AppCompositionRoot {
   final TimerController timerController;
   final StopwatchController stopwatchController;
   final CalendarController calendarController;
+  final NotesController notesController;
   final ScreenTimeController screenTimeController;
   final MessengerAlertController messengerAlertController;
 
   /// Инициализирует сохранённые настройки и запускает фоновые сервисы.
   Future<void> initialize() async {
     await settingsController.initialize();
+    await notesController.initialize();
     shellController.start();
     mediaController.startPolling();
     unawaited(screenTimeController.start());
@@ -114,6 +125,7 @@ final class AppCompositionRoot {
   void dispose() {
     messengerAlertController.dispose();
     screenTimeController.dispose();
+    notesController.dispose();
     calendarController.dispose();
     stopwatchController.dispose();
     timerController.dispose();

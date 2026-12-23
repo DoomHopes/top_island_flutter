@@ -4,17 +4,20 @@ import '../../domain/entities/island_settings.dart';
 import '../../domain/entities/island_theme_config.dart';
 import '../../domain/repositories/dnd_repository.dart';
 import '../../domain/repositories/settings_repository.dart';
+import '../../domain/repositories/startup_repository.dart';
 import '../theme/island_theme_presets.dart';
 
-/// Контроллер настроек, тем оформления и режима «Не беспокоить».
+/// Контроллер настроек, тем оформления, автозапуска и режима «Не беспокоить».
 final class SettingsController extends ChangeNotifier {
   SettingsController({
     required this._settingsRepository,
     required this._dndRepository,
+    required this._startupRepository,
   });
 
   final SettingsRepository _settingsRepository;
   final DndRepository _dndRepository;
+  final StartupRepository _startupRepository;
 
   IslandSettings _settings = IslandSettings.defaults;
 
@@ -24,14 +27,20 @@ final class SettingsController extends ChangeNotifier {
   /// Активная цветовая палитра, вычисленная из текущих настроек темы.
   IslandPalette get palette => IslandThemePresets.resolve(_settings.themeConfig);
 
-  /// Загружает настройки из локального хранилища при старте.
+  /// Загружает настройки из локального хранилища и сверяет статус автозапуска Windows.
   Future<void> initialize() async {
     final loaded = await _settingsRepository.loadSettings();
     final value = loaded.valueOrNull;
     if (value != null) {
       _settings = value;
-      notifyListeners();
     }
+
+    final startupResult = await _startupRepository.isRunOnStartupEnabled();
+    final actualStartup = startupResult.valueOrNull;
+    if (actualStartup != null && actualStartup != _settings.runOnStartup) {
+      _settings = _settings.copyWith(runOnStartup: actualStartup);
+    }
+    notifyListeners();
   }
 
   /// Переключает режим «Не беспокоить» в один клик и синхронизирует с Windows.
@@ -101,6 +110,16 @@ final class SettingsController extends ChangeNotifier {
   /// Включает или отключает оповещения из Telegram и Discord.
   Future<void> setMessengerAlertsEnabled(bool value) async {
     _settings = _settings.copyWith(messengerAlertsEnabled: value);
+    notifyListeners();
+    await _settingsRepository.saveSettings(_settings);
+  }
+
+  /// Включает или отключает автозапуск приложения при старте Windows.
+  Future<void> setRunOnStartup(bool value) async {
+    final applied = await _startupRepository.setRunOnStartup(value);
+    final resolvedValue =
+        (applied.valueOrNull ?? false) ? value : _settings.runOnStartup;
+    _settings = _settings.copyWith(runOnStartup: resolvedValue);
     notifyListeners();
     await _settingsRepository.saveSettings(_settings);
   }

@@ -46,6 +46,8 @@ class NativeBridge {
   flutter::EncodableValue PollMessengerWindows();
   bool FocusWindowByHandle(int64_t hwnd_value);
   bool TrySetSystemDnd(bool enabled);
+  bool IsRunOnStartupEnabled();
+  bool SetRunOnStartup(bool enabled);
 
   Win32Window* window_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;

@@ -14,6 +14,9 @@ final class _FakeNativeDataSource implements NativeBridgeDataSource {
   @override
   Future<Result<T?>> invoke<T>(String method, [Object? arguments]) async {
     invokedMethods.add(method);
+    if (method == 'setRunOnStartup' || method == 'setSystemDnd') {
+      return Success<T?>(true as T?);
+    }
     return const Success<Never?>(null) as Result<T?>;
   }
 }
@@ -81,7 +84,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Круг'), findsOneWidget);
 
-    // Переходим на вкладку Темы и меняем пресет.
+    // Переходим на вкладку Заметки и добавляем заметку.
+    root.shellController.selectTab(IslandTab.notes);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Сделать сборку');
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Сделать сборку'), findsOneWidget);
+
+    // Переходим на вкладку Темы, меняем пресет и включаем автозапуск.
     root.shellController.selectTab(IslandTab.themes);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Океан'));
@@ -90,5 +101,9 @@ void main() {
       root.settingsController.settings.themeConfig.preset,
       IslandThemePreset.deepOcean,
     );
+
+    await root.settingsController.setRunOnStartup(true);
+    expect(root.settingsController.settings.runOnStartup, isTrue);
+    expect(fakeNative.invokedMethods, contains('setRunOnStartup'));
   });
 }

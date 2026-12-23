@@ -46,6 +46,9 @@ abstract final class IslandSettingsDto {
       doNotDisturb: json['doNotDisturb'] is bool
           ? json['doNotDisturb']! as bool
           : defaults.doNotDisturb,
+      runOnStartup: json['runOnStartup'] is bool
+          ? json['runOnStartup']! as bool
+          : defaults.runOnStartup,
     );
   }
 
@@ -60,6 +63,7 @@ abstract final class IslandSettingsDto {
       'autoHideInFullscreen': settings.autoHideInFullscreen,
       'messengerAlertsEnabled': settings.messengerAlertsEnabled,
       'doNotDisturb': settings.doNotDisturb,
+      'runOnStartup': settings.runOnStartup,
     };
   }
 }

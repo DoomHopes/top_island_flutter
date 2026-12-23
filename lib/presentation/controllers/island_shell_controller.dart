@@ -11,6 +11,7 @@ enum IslandTab {
   home,
   calendar,
   timer,
+  notes,
   screenTime,
   themes,
 }

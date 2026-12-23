@@ -11,6 +11,7 @@ final class IslandSettings {
     required this.autoHideInFullscreen,
     required this.messengerAlertsEnabled,
     required this.doNotDisturb,
+    required this.runOnStartup,
   });
 
   /// Настройки по умолчанию при первом запуске.
@@ -20,6 +21,7 @@ final class IslandSettings {
     autoHideInFullscreen: true,
     messengerAlertsEnabled: true,
     doNotDisturb: false,
+    runOnStartup: false,
   );
 
   /// Настройки оформления и формы острова.
@@ -37,12 +39,16 @@ final class IslandSettings {
   /// Включён ли режим «Не беспокоить».
   final bool doNotDisturb;
 
+  /// Запускать приложение автоматически при входе в Windows.
+  final bool runOnStartup;
+
   IslandSettings copyWith({
     IslandThemeConfig? themeConfig,
     bool? use24HourClock,
     bool? autoHideInFullscreen,
     bool? messengerAlertsEnabled,
     bool? doNotDisturb,
+    bool? runOnStartup,
   }) {
     return IslandSettings(
       themeConfig: themeConfig ?? this.themeConfig,
@@ -52,6 +58,7 @@ final class IslandSettings {
       messengerAlertsEnabled:
           messengerAlertsEnabled ?? this.messengerAlertsEnabled,
       doNotDisturb: doNotDisturb ?? this.doNotDisturb,
+      runOnStartup: runOnStartup ?? this.runOnStartup,
     );
   }
 }

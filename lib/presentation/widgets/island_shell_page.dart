@@ -24,6 +24,7 @@ class IslandShellPage extends StatelessWidget {
       root.timerController,
       root.stopwatchController,
       root.calendarController,
+      root.notesController,
       root.screenTimeController,
       root.messengerAlertController,
     ]);

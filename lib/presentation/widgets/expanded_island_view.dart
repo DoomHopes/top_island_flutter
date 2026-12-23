@@ -5,6 +5,7 @@ import '../controllers/island_shell_controller.dart';
 import '../theme/island_theme_presets.dart';
 import 'tabs/calendar_tab.dart';
 import 'tabs/home_media_tab.dart';
+import 'tabs/notes_tab.dart';
 import 'tabs/screen_time_tab.dart';
 import 'tabs/themes_settings_tab.dart';
 import 'tabs/timer_stopwatch_tab.dart';
@@ -88,6 +89,13 @@ class _ExpandedTopBar extends StatelessWidget {
           label: 'Таймер',
           selected: activeTab == IslandTab.timer,
           onTap: () => onSelectTab(IslandTab.timer),
+        ),
+        _TabPillButton(
+          palette: palette,
+          icon: Icons.sticky_note_2_rounded,
+          label: 'Заметки',
+          selected: activeTab == IslandTab.notes,
+          onTap: () => onSelectTab(IslandTab.notes),
         ),
         _TabPillButton(
           palette: palette,
@@ -272,6 +280,14 @@ class _ActiveTabBody extends StatelessWidget {
           onLapStopwatch: root.stopwatchController.recordLap,
           onResetStopwatch: root.stopwatchController.reset,
         ),
+      IslandTab.notes => NotesTab(
+          palette: palette,
+          notes: root.notesController.notes,
+          onAddNote: root.notesController.addNote,
+          onToggleNote: root.notesController.toggleCompleted,
+          onRemoveNote: root.notesController.removeNote,
+          onClearCompleted: root.notesController.clearCompleted,
+        ),
       IslandTab.screenTime => ScreenTimeTab(
           palette: palette,
           summary: root.screenTimeController.summary,
@@ -287,6 +303,7 @@ class _ActiveTabBody extends StatelessWidget {
           onClockFormatChanged: settingsCtrl.setUse24HourClock,
           onAutoHideChanged: settingsCtrl.setAutoHideInFullscreen,
           onMessengerAlertsChanged: settingsCtrl.setMessengerAlertsEnabled,
+          onRunOnStartupChanged: settingsCtrl.setRunOnStartup,
         ),
     };
   }

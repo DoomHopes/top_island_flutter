@@ -17,6 +17,7 @@ class ThemesSettingsTab extends StatelessWidget {
     required this.onClockFormatChanged,
     required this.onAutoHideChanged,
     required this.onMessengerAlertsChanged,
+    required this.onRunOnStartupChanged,
   });
 
   final IslandPalette palette;
@@ -28,6 +29,7 @@ class ThemesSettingsTab extends StatelessWidget {
   final ValueChanged<bool> onClockFormatChanged;
   final ValueChanged<bool> onAutoHideChanged;
   final ValueChanged<bool> onMessengerAlertsChanged;
+  final ValueChanged<bool> onRunOnStartupChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -125,6 +127,12 @@ class ThemesSettingsTab extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
+          _SettingsToggleRow(
+            palette: palette,
+            label: 'Запускать при старте Windows',
+            value: settings.runOnStartup,
+            onChanged: onRunOnStartupChanged,
+          ),
           _SettingsToggleRow(
             palette: palette,
             label: 'Скрывать в играх и полноэкранном режиме',

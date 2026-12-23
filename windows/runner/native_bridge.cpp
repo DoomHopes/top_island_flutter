@@ -299,6 +299,21 @@ void NativeBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "isRunOnStartupEnabled") {
+    result->Success(EncodableValue(IsRunOnStartupEnabled()));
+    return;
+  }
+
+  if (method == "setRunOnStartup") {
+    const auto* enabled = std::get_if<bool>(call.arguments());
+    if (!enabled) {
+      result->Error("INVALID_ARGS", "Ожидался bool для setRunOnStartup");
+      return;
+    }
+    result->Success(EncodableValue(SetRunOnStartup(*enabled)));
+    return;
+  }
+
   if (method == "playAlertSound") {
     PlaySoundW(L"SystemNotification", nullptr, SND_ALIAS | SND_ASYNC);
     result->Success();
@@ -652,5 +667,57 @@ bool NativeBridge::TrySetSystemDnd(bool enabled) {
       reinterpret_cast<const BYTE*>(&toast_enabled), sizeof(toast_enabled));
   RegCloseKey(key);
   return written == ERROR_SUCCESS;
+}
+
+bool NativeBridge::IsRunOnStartupEnabled() {
+  HKEY key = nullptr;
+  const LONG opened = RegOpenKeyExW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_QUERY_VALUE,
+      &key);
+  if (opened != ERROR_SUCCESS || !key) {
+    return false;
+  }
+  DWORD type = 0;
+  DWORD size = 0;
+  const LONG queried =
+      RegQueryValueExW(key, L"TopIsland", nullptr, &type, nullptr, &size);
+  RegCloseKey(key);
+  return queried == ERROR_SUCCESS && type == REG_SZ && size > 0;
+}
+
+bool NativeBridge::SetRunOnStartup(bool enabled) {
+  HKEY key = nullptr;
+  const LONG opened = RegCreateKeyExW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, nullptr,
+      REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key, nullptr);
+  if (opened != ERROR_SUCCESS || !key) {
+    return false;
+  }
+
+  LONG status = ERROR_SUCCESS;
+  if (enabled) {
+    wchar_t exe_path[MAX_PATH * 2]{};
+    const DWORD len =
+        GetModuleFileNameW(nullptr, exe_path, static_cast<DWORD>(std::size(exe_path)));
+    if (len == 0) {
+      RegCloseKey(key);
+      return false;
+    }
+    const std::wstring quoted = std::wstring(L"\"") + std::wstring(exe_path, len) + L"\"";
+    status = RegSetValueExW(
+        key, L"TopIsland", 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(quoted.c_str()),
+        static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t)));
+  } else {
+    status = RegDeleteValueW(key, L"TopIsland");
+    if (status == ERROR_FILE_NOT_FOUND) {
+      status = ERROR_SUCCESS;
+    }
+  }
+
+  RegCloseKey(key);
+  return status == ERROR_SUCCESS;
 }
 
