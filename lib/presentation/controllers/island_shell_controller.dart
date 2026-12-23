@@ -1,0 +1,240 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../domain/entities/messenger_alert.dart';
+import '../../domain/repositories/fullscreen_detector_repository.dart';
+import '../../domain/repositories/window_control_repository.dart';
+
+/// Вкладки раскрытого динамического острова.
+enum IslandTab {
+  home,
+  calendar,
+  timer,
+  screenTime,
+  themes,
+}
+
+/// Состояние всплывающего баннера острова (мессенджер или завершение таймера).
+@immutable
+sealed class IslandBanner {
+  const IslandBanner();
+}
+
+/// Баннер нового сообщения из Telegram или Discord.
+@immutable
+final class MessengerIslandBanner extends IslandBanner {
+  const MessengerIslandBanner(this.alert);
+
+  final MessengerAlert alert;
+}
+
+/// Баннер завершения таймера обратного отсчёта.
+@immutable
+final class TimerFinishedBanner extends IslandBanner {
+  const TimerFinishedBanner();
+}
+
+/// Контроллер оболочки острова: раскрытие/сворачивание, вкладки, баннеры и автоскрытие в играх.
+final class IslandShellController extends ChangeNotifier {
+  IslandShellController({
+    required this._windowControlRepository,
+    required this._fullscreenDetectorRepository,
+    required this._isAutoHideEnabled,
+    required this._isDoNotDisturbEnabled,
+  });
+
+  final WindowControlRepository _windowControlRepository;
+  final FullscreenDetectorRepository _fullscreenDetectorRepository;
+  final bool Function() _isAutoHideEnabled;
+  final bool Function() _isDoNotDisturbEnabled;
+
+  bool _isExpanded = false;
+  bool _isHiddenByFullscreen = false;
+  IslandTab _activeTab = IslandTab.home;
+  bool _isStopwatchSubtab = false;
+  IslandBanner? _activeBanner;
+  DateTime _now = DateTime.now();
+
+  Timer? _clockTimer;
+  Timer? _fullscreenTimer;
+  Timer? _collapseDebounce;
+  Timer? _bannerAutoDismissTimer;
+  bool _checkingFullscreen = false;
+  bool _disposed = false;
+
+  String _lastRectSignature = '';
+
+  /// Раскрыт ли остров.
+  bool get isExpanded => _isExpanded;
+
+  /// Скрыт ли остров из-за полноэкранного приложения / игры.
+  bool get isHiddenByFullscreen => _isHiddenByFullscreen;
+
+  /// Текущая активная вкладка раскрытого острова.
+  IslandTab get activeTab => _activeTab;
+
+  /// Открыт ли подрежим секундомера на вкладке таймера.
+  bool get isStopwatchSubtab => _isStopwatchSubtab;
+
+  /// Переключает подрежим таймера/секундомера.
+  void setStopwatchSubtab(bool value) {
+    if (_isStopwatchSubtab == value) return;
+    _isStopwatchSubtab = value;
+    notifyListeners();
+  }
+
+  /// Активный всплывающий баннер (если есть).
+  IslandBanner? get activeBanner => _activeBanner;
+
+  /// Текущее время для часов (обновляется раз в секунду).
+  DateTime get now => _now;
+
+  /// Запускает тикер часов и проверку полноэкранного режима.
+  void start() {
+    _clockTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      _now = DateTime.now();
+      notifyListeners();
+    });
+
+    _fullscreenTimer ??= Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_checkFullscreenState()),
+    );
+  }
+
+  /// Раскрывает остров при наведении или клике.
+  void expand() {
+    _collapseDebounce?.cancel();
+    if (_isExpanded) return;
+    _isExpanded = true;
+    notifyListeners();
+  }
+
+  /// Планирует сворачивание острова после ухода курсора.
+  void scheduleCollapse() {
+    _collapseDebounce?.cancel();
+    _collapseDebounce = Timer(const Duration(milliseconds: 280), () {
+      if (_disposed || !_isExpanded) return;
+      _isExpanded = false;
+      notifyListeners();
+    });
+  }
+
+  /// Переключает активную вкладку раскрытого острова.
+  void selectTab(IslandTab tab) {
+    if (_activeTab == tab) return;
+    _activeTab = tab;
+    notifyListeners();
+  }
+
+  /// Показывает всплывающий баннер от мессенджера (если не активен DND).
+  void showMessengerAlert(MessengerAlert alert) {
+    if (_isDoNotDisturbEnabled() || _isHiddenByFullscreen) return;
+    _showBanner(MessengerIslandBanner(alert));
+  }
+
+  /// Показывает баннер завершения таймера и проигрывает системный звук (если не DND).
+  void showTimerFinishedAlert() {
+    if (_isDoNotDisturbEnabled()) return;
+    unawaited(_windowControlRepository.playAlertSound());
+    _showBanner(const TimerFinishedBanner(), duration: const Duration(seconds: 7));
+  }
+
+  /// Обрабатывает клик по баннеру (переход к окну мессенджера или вкладке таймера).
+  Future<void> handleBannerTap() async {
+    final banner = _activeBanner;
+    dismissBanner();
+    switch (banner) {
+      case MessengerIslandBanner(:final alert):
+        await _windowControlRepository.focusWindow(alert.hwnd);
+      case TimerFinishedBanner():
+        _activeTab = IslandTab.timer;
+        _isExpanded = true;
+        notifyListeners();
+      case null:
+        break;
+    }
+  }
+
+  /// Скрывает активный баннер.
+  void dismissBanner() {
+    _bannerAutoDismissTimer?.cancel();
+    if (_activeBanner == null) return;
+    _activeBanner = null;
+    notifyListeners();
+  }
+
+  /// Синхронизирует интерактивный прямоугольник пилюли с Win32-окном для click-through.
+  Future<void> syncInteractiveRect({
+    required double left,
+    required double top,
+    required double width,
+    required double height,
+    required double cornerRadius,
+  }) async {
+    final signature =
+        '${left.round()}_${top.round()}_${width.round()}_${height.round()}_${cornerRadius.round()}';
+    if (signature == _lastRectSignature) return;
+    _lastRectSignature = signature;
+    await _windowControlRepository.setInteractiveRect(
+      left: left,
+      top: top,
+      width: width,
+      height: height,
+      cornerRadius: cornerRadius,
+    );
+  }
+
+  /// Переводит фокус Windows на стороннее окно по его `HWND`.
+  Future<void> focusExternalWindow(int hwnd) =>
+      _windowControlRepository.focusWindow(hwnd);
+
+  /// Завершает приложение.
+  Future<void> quit() => _windowControlRepository.quitApplication();
+
+  void _showBanner(
+    IslandBanner banner, {
+    Duration duration = const Duration(seconds: 5),
+  }) {
+    _bannerAutoDismissTimer?.cancel();
+    _activeBanner = banner;
+    notifyListeners();
+    _bannerAutoDismissTimer = Timer(duration, dismissBanner);
+  }
+
+  Future<void> _checkFullscreenState() async {
+    if (_checkingFullscreen || _disposed) return;
+    _checkingFullscreen = true;
+    try {
+      final shouldAutoHide = _isAutoHideEnabled();
+      var shouldHide = false;
+      if (shouldAutoHide) {
+        final result = await _fullscreenDetectorRepository.isFullscreenActive();
+        shouldHide = result.valueOrNull ?? false;
+      }
+
+      if (!_disposed && shouldHide != _isHiddenByFullscreen) {
+        _isHiddenByFullscreen = shouldHide;
+        if (shouldHide) {
+          _isExpanded = false;
+          _activeBanner = null;
+        }
+        await _windowControlRepository.setWindowVisible(!shouldHide);
+        notifyListeners();
+      }
+    } finally {
+      _checkingFullscreen = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _clockTimer?.cancel();
+    _fullscreenTimer?.cancel();
+    _collapseDebounce?.cancel();
+    _bannerAutoDismissTimer?.cancel();
+    super.dispose();
+  }
+}

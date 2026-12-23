@@ -1,0 +1,337 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../domain/entities/island_settings.dart';
+import '../../../domain/entities/island_theme_config.dart';
+import '../../theme/island_theme_presets.dart';
+
+/// Вкладка выбора тем оформления, цветов, формы и системных параметров острова.
+class ThemesSettingsTab extends StatelessWidget {
+  const ThemesSettingsTab({
+    super.key,
+    required this.palette,
+    required this.settings,
+    required this.onSelectPreset,
+    required this.onSelectAccent,
+    required this.onOpacityChanged,
+    required this.onShapeChanged,
+    required this.onClockFormatChanged,
+    required this.onAutoHideChanged,
+    required this.onMessengerAlertsChanged,
+  });
+
+  final IslandPalette palette;
+  final IslandSettings settings;
+  final ValueChanged<IslandThemePreset> onSelectPreset;
+  final ValueChanged<int?> onSelectAccent;
+  final ValueChanged<double> onOpacityChanged;
+  final ValueChanged<IslandShapeMode> onShapeChanged;
+  final ValueChanged<bool> onClockFormatChanged;
+  final ValueChanged<bool> onAutoHideChanged;
+  final ValueChanged<bool> onMessengerAlertsChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: ListView(
+        children: <Widget>[
+          _SectionLabel(palette: palette, text: 'Тема оформления'),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: IslandThemePreset.values.map((preset) {
+              final preview = IslandThemePresets.byPreset(preset);
+              final selected = settings.themeConfig.preset == preset;
+              return _ThemePresetChip(
+                palette: palette,
+                preview: preview,
+                selected: selected,
+                onTap: () => onSelectPreset(preset),
+              );
+            }).toList(growable: false),
+          ),
+          const SizedBox(height: 10),
+          _SectionLabel(palette: palette, text: 'Цвет акцента'),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              for (final color in IslandThemePresets.accentSwatches)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _AccentDot(
+                    color: color,
+                    selected:
+                        settings.themeConfig.customAccentArgb == color.toARGB32(),
+                    borderColor: palette.textPrimary,
+                    onTap: () => onSelectAccent(color.toARGB32()),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              _SectionLabel(
+                palette: palette,
+                text:
+                    'Непрозрачность (${(settings.themeConfig.opacity * 100).round()}%)',
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderThemeData(
+                    trackHeight: 3,
+                    thumbShape:
+                        const RoundSliderThumbShape(enabledThumbRadius: 6),
+                    activeTrackColor: palette.accent,
+                    inactiveTrackColor: palette.border,
+                    thumbColor: palette.accent,
+                  ),
+                  child: Slider(
+                    value: settings.themeConfig.opacity,
+                    min: 0.45,
+                    max: 1.0,
+                    onChanged: onOpacityChanged,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              _SectionLabel(palette: palette, text: 'Стиль'),
+              const Spacer(),
+              _ShapeButton(
+                palette: palette,
+                label: 'Остров',
+                selected:
+                    settings.themeConfig.shapeMode == IslandShapeMode.island,
+                onTap: () => onShapeChanged(IslandShapeMode.island),
+              ),
+              const SizedBox(width: 6),
+              _ShapeButton(
+                palette: palette,
+                label: 'Чёлка',
+                selected:
+                    settings.themeConfig.shapeMode == IslandShapeMode.notch,
+                onTap: () => onShapeChanged(IslandShapeMode.notch),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _SettingsToggleRow(
+            palette: palette,
+            label: 'Скрывать в играх и полноэкранном режиме',
+            value: settings.autoHideInFullscreen,
+            onChanged: onAutoHideChanged,
+          ),
+          _SettingsToggleRow(
+            palette: palette,
+            label: 'Оповещения Telegram и Discord',
+            value: settings.messengerAlertsEnabled,
+            onChanged: onMessengerAlertsChanged,
+          ),
+          _SettingsToggleRow(
+            palette: palette,
+            label: '24-часовой формат часов',
+            value: settings.use24HourClock,
+            onChanged: onClockFormatChanged,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel({
+    required this.palette,
+    required this.text,
+  });
+
+  final IslandPalette palette;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: TextStyle(
+        color: palette.textSecondary,
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+}
+
+class _ThemePresetChip extends StatelessWidget {
+  const _ThemePresetChip({
+    required this.palette,
+    required this.preview,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IslandPalette palette;
+  final IslandPalette preview;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: preview.background,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? palette.accent : preview.border,
+            width: selected ? 1.8 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: preview.accent,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              preview.name,
+              style: TextStyle(
+                color: preview.textPrimary,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AccentDot extends StatelessWidget {
+  const _AccentDot({
+    required this.color,
+    required this.selected,
+    required this.borderColor,
+    required this.onTap,
+  });
+
+  final Color color;
+  final bool selected;
+  final Color borderColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 20,
+        height: 20,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: selected ? Border.all(color: borderColor, width: 2) : null,
+        ),
+      ),
+    );
+  }
+}
+
+class _ShapeButton extends StatelessWidget {
+  const _ShapeButton({
+    required this.palette,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IslandPalette palette;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected
+              ? palette.accent
+              : palette.background.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? Colors.white : palette.textSecondary,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsToggleRow extends StatelessWidget {
+  const _SettingsToggleRow({
+    required this.palette,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final IslandPalette palette;
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: palette.textPrimary,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          Transform.scale(
+            scale: 0.78,
+            child: Switch(
+              value: value,
+              activeThumbColor: Colors.white,
+              activeTrackColor: palette.accent,
+              onChanged: onChanged,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

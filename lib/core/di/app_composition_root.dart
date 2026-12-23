@@ -1,0 +1,125 @@
+import 'dart:async';
+
+import '../../data/datasources/local_json_storage_datasource.dart';
+import '../../data/datasources/windows_native_datasource.dart';
+import '../../data/repositories/local_screen_time_repository.dart';
+import '../../data/repositories/local_settings_repository.dart';
+import '../../data/repositories/windows_dnd_repository.dart';
+import '../../data/repositories/windows_fullscreen_detector_repository.dart';
+import '../../data/repositories/windows_media_repository.dart';
+import '../../data/repositories/windows_messenger_monitor_repository.dart';
+import '../../data/repositories/windows_window_control_repository.dart';
+import '../../presentation/controllers/calendar_controller.dart';
+import '../../presentation/controllers/island_shell_controller.dart';
+import '../../presentation/controllers/media_controller.dart';
+import '../../presentation/controllers/messenger_alert_controller.dart';
+import '../../presentation/controllers/screen_time_controller.dart';
+import '../../presentation/controllers/settings_controller.dart';
+import '../../presentation/controllers/stopwatch_controller.dart';
+import '../../presentation/controllers/timer_controller.dart';
+
+/// Композиционный корень (DI): связывает слои data и presentation через абстракции.
+final class AppCompositionRoot {
+  AppCompositionRoot._({
+    required this.settingsController,
+    required this.shellController,
+    required this.mediaController,
+    required this.timerController,
+    required this.stopwatchController,
+    required this.calendarController,
+    required this.screenTimeController,
+    required this.messengerAlertController,
+  });
+
+  /// Создаёт граф зависимостей приложения.
+  factory AppCompositionRoot.create({
+    NativeBridgeDataSource? nativeDataSource,
+    JsonStorageDataSource? storageDataSource,
+  }) {
+    final native = nativeDataSource ?? WindowsNativeDataSource();
+    final storage = storageDataSource ?? LocalJsonStorageDataSource();
+
+    final settingsRepo = LocalSettingsRepository(storage);
+    final dndRepo = WindowsDndRepository(native);
+    final mediaRepo = WindowsMediaRepository(native);
+    final windowRepo = WindowsWindowControlRepository(native);
+    final fullscreenRepo = WindowsFullscreenDetectorRepository(native);
+    final screenTimeRepo = LocalScreenTimeRepository(
+      nativeDataSource: native,
+      storageDataSource: storage,
+    );
+    final messengerRepo = WindowsMessengerMonitorRepository(native);
+
+    final settingsController = SettingsController(
+      settingsRepository: settingsRepo,
+      dndRepository: dndRepo,
+    );
+
+    late final IslandShellController shellController;
+    shellController = IslandShellController(
+      windowControlRepository: windowRepo,
+      fullscreenDetectorRepository: fullscreenRepo,
+      isAutoHideEnabled: () => settingsController.settings.autoHideInFullscreen,
+      isDoNotDisturbEnabled: () => settingsController.settings.doNotDisturb,
+    );
+
+    final mediaController = MediaController(mediaRepo);
+    final timerController = TimerController(
+      onTimerFinished: shellController.showTimerFinishedAlert,
+    );
+    final stopwatchController = StopwatchController();
+    final calendarController = CalendarController();
+    final screenTimeController = ScreenTimeController(
+      repository: screenTimeRepo,
+    );
+    final messengerAlertController = MessengerAlertController(
+      repository: messengerRepo,
+      isAlertsAllowed: () =>
+          settingsController.settings.messengerAlertsEnabled &&
+          !settingsController.settings.doNotDisturb,
+      onNewAlert: shellController.showMessengerAlert,
+    );
+
+    return AppCompositionRoot._(
+      settingsController: settingsController,
+      shellController: shellController,
+      mediaController: mediaController,
+      timerController: timerController,
+      stopwatchController: stopwatchController,
+      calendarController: calendarController,
+      screenTimeController: screenTimeController,
+      messengerAlertController: messengerAlertController,
+    );
+  }
+
+  final SettingsController settingsController;
+  final IslandShellController shellController;
+  final MediaController mediaController;
+  final TimerController timerController;
+  final StopwatchController stopwatchController;
+  final CalendarController calendarController;
+  final ScreenTimeController screenTimeController;
+  final MessengerAlertController messengerAlertController;
+
+  /// Инициализирует сохранённые настройки и запускает фоновые сервисы.
+  Future<void> initialize() async {
+    await settingsController.initialize();
+    shellController.start();
+    mediaController.startPolling();
+    unawaited(screenTimeController.start());
+    messengerAlertController.startPolling();
+  }
+
+  /// Корректно освобождает все контроллеры и таймеры.
+  void dispose() {
+    messengerAlertController.dispose();
+    screenTimeController.dispose();
+    calendarController.dispose();
+    stopwatchController.dispose();
+    timerController.dispose();
+    mediaController.dispose();
+    shellController.dispose();
+    settingsController.dispose();
+  }
+}
+

@@ -1,0 +1,656 @@
+#include "native_bridge.h"
+
+#include <mmsystem.h>
+#include <psapi.h>
+#include <shellapi.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Storage.Streams.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cwctype>
+#include <regex>
+#include <thread>
+
+#include "win32_window.h"
+
+namespace {
+
+using flutter::EncodableList;
+using flutter::EncodableMap;
+using flutter::EncodableValue;
+
+std::string WideToUtf8(const std::wstring& wide) {
+  if (wide.empty()) {
+    return "";
+  }
+  const int size = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(),
+                                       static_cast<int>(wide.size()), nullptr,
+                                       0, nullptr, nullptr);
+  if (size <= 0) {
+    return "";
+  }
+  std::string utf8(static_cast<size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
+                      utf8.data(), size, nullptr, nullptr);
+  return utf8;
+}
+
+std::string ToLowerAscii(std::string input) {
+  std::transform(input.begin(), input.end(), input.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return input;
+}
+
+std::string GetProcessBaseName(DWORD pid) {
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) {
+    return "";
+  }
+  wchar_t path_buf[MAX_PATH * 2]{};
+  DWORD size = static_cast<DWORD>(std::size(path_buf));
+  std::wstring full_path;
+  if (QueryFullProcessImageNameW(process, 0, path_buf, &size)) {
+    full_path.assign(path_buf, size);
+  }
+  CloseHandle(process);
+
+  if (full_path.empty()) {
+    return "";
+  }
+  const size_t slash = full_path.find_last_of(L"\\/");
+  std::wstring filename =
+      (slash == std::wstring::npos) ? full_path : full_path.substr(slash + 1);
+  const size_t dot = filename.find_last_of(L'.');
+  if (dot != std::wstring::npos) {
+    filename = filename.substr(0, dot);
+  }
+  return WideToUtf8(filename);
+}
+
+std::string GetWindowTitleUtf8(HWND hwnd) {
+  const int len = GetWindowTextLengthW(hwnd);
+  if (len <= 0) {
+    return "";
+  }
+  std::wstring buffer(static_cast<size_t>(len) + 1, L'\0');
+  const int copied = GetWindowTextW(hwnd, buffer.data(), len + 1);
+  buffer.resize(copied > 0 ? static_cast<size_t>(copied) : 0);
+  return WideToUtf8(buffer);
+}
+
+std::string GetWindowClassUtf8(HWND hwnd) {
+  wchar_t cls[256]{};
+  const int len = GetClassNameW(hwnd, cls, static_cast<int>(std::size(cls)));
+  if (len <= 0) {
+    return "";
+  }
+  return WideToUtf8(std::wstring(cls, static_cast<size_t>(len)));
+}
+
+// Извлекает число непрочитанных сообщений из заголовка окна Telegram / Discord.
+int ParseUnreadCount(const std::string& title, const std::string& kind) {
+  if (title.empty()) {
+    return 0;
+  }
+  try {
+    // Типичный формат: "(3) Telegram", "Telegram (12)", "(2) Discord".
+    static const std::regex kParenCount(R"(\((\d+)\))");
+    std::smatch match;
+    if (std::regex_search(title, match, kParenCount) && match.size() >= 2) {
+      return std::stoi(match[1].str());
+    }
+    // Для Discord при наличии непрочитанных без упоминания в заголовке часто ставится "• " или "● ".
+    if (kind == "discord") {
+      if (title.find("\xE2\x80\xA2") != std::string::npos ||
+          title.find("\xE2\x97\x8F") != std::string::npos) {
+        return 1;
+      }
+    }
+  } catch (...) {
+  }
+  return 0;
+}
+
+double GetDoubleArg(const EncodableMap& map, const std::string& key,
+                    double fallback = 0.0) {
+  auto it = map.find(EncodableValue(key));
+  if (it == map.end()) {
+    return fallback;
+  }
+  if (const auto* d = std::get_if<double>(&it->second)) {
+    return *d;
+  }
+  if (const auto* i = std::get_if<int32_t>(&it->second)) {
+    return static_cast<double>(*i);
+  }
+  if (const auto* l = std::get_if<int64_t>(&it->second)) {
+    return static_cast<double>(*l);
+  }
+  return fallback;
+}
+
+struct MessengerEnumContext {
+  HWND own_hwnd;
+  EncodableList results;
+};
+
+BOOL CALLBACK EnumMessengerWindowsProc(HWND hwnd, LPARAM lparam) {
+  auto* ctx = reinterpret_cast<MessengerEnumContext*>(lparam);
+  if (!ctx || hwnd == ctx->own_hwnd) {
+    return TRUE;
+  }
+  if (GetWindow(hwnd, GW_OWNER) != nullptr) {
+    return TRUE;
+  }
+
+  const std::string title = GetWindowTitleUtf8(hwnd);
+  if (title.empty()) {
+    return TRUE;
+  }
+
+  DWORD pid = 0;
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid == 0) {
+    return TRUE;
+  }
+
+  const std::string proc = ToLowerAscii(GetProcessBaseName(pid));
+  std::string kind;
+  if (proc == "telegram" || proc == "ayugram" || proc == "unigram" ||
+      proc == "kotatogram") {
+    kind = "telegram";
+  } else if (proc == "discord" || proc == "vesktop" || proc == "discordptb" ||
+             proc == "discordcanary") {
+    kind = "discord";
+  } else {
+    return TRUE;
+  }
+
+  const int unread = ParseUnreadCount(title, kind);
+  EncodableMap item;
+  item[EncodableValue("kind")] = EncodableValue(kind);
+  item[EncodableValue("hwnd")] =
+      EncodableValue(static_cast<int64_t>(reinterpret_cast<intptr_t>(hwnd)));
+  item[EncodableValue("windowTitle")] = EncodableValue(title);
+  item[EncodableValue("unreadCount")] = EncodableValue(unread);
+  ctx->results.push_back(EncodableValue(std::move(item)));
+  return TRUE;
+}
+
+}  // namespace
+
+NativeBridge::NativeBridge(flutter::FlutterEngine* engine, Win32Window* window)
+    : window_(window) {
+  channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      engine->messenger(), "top_island/native",
+      &flutter::StandardMethodCodec::GetInstance());
+
+  channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        HandleMethodCall(call, std::move(result));
+      });
+}
+
+NativeBridge::~NativeBridge() {
+  destroyed_.store(true);
+  if (channel_) {
+    channel_->SetMethodCallHandler(nullptr);
+  }
+}
+
+void NativeBridge::PostToUiThread(std::function<void()> callback) {
+  if (destroyed_.load() || !window_) {
+    return;
+  }
+  HWND hwnd = window_->GetHandle();
+  if (!hwnd) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(callback_mutex_);
+    ui_callbacks_.push(std::move(callback));
+  }
+  PostMessageW(hwnd, WM_APP_DISPATCH_CALLBACK, 0, 0);
+}
+
+void NativeBridge::DrainUiCallbacks() {
+  std::queue<std::function<void()>> local;
+  {
+    std::lock_guard<std::mutex> lock(callback_mutex_);
+    std::swap(local, ui_callbacks_);
+  }
+  while (!local.empty()) {
+    auto fn = std::move(local.front());
+    local.pop();
+    if (fn) {
+      fn();
+    }
+  }
+}
+
+void NativeBridge::HandleMethodCall(
+    const flutter::MethodCall<EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  const std::string& method = call.method_name();
+
+  if (method == "setInteractiveRect") {
+    const auto* args = std::get_if<EncodableMap>(call.arguments());
+    if (!args || !window_) {
+      result->Error("INVALID_ARGS", "Ожидалась карта координат прямоугольника");
+      return;
+    }
+    const double left = GetDoubleArg(*args, "left");
+    const double top = GetDoubleArg(*args, "top");
+    const double width = GetDoubleArg(*args, "width", 220.0);
+    const double height = GetDoubleArg(*args, "height", 40.0);
+    const double radius = GetDoubleArg(*args, "cornerRadius", 20.0);
+    window_->SetInteractiveRegion(left, top, width, height, radius);
+    result->Success();
+    return;
+  }
+
+  if (method == "setWindowVisible") {
+    const auto* visible = std::get_if<bool>(call.arguments());
+    if (!visible || !window_) {
+      result->Error("INVALID_ARGS", "Ожидался bool для setWindowVisible");
+      return;
+    }
+    window_->SetVisible(*visible);
+    result->Success();
+    return;
+  }
+
+  if (method == "getActiveAppInfo") {
+    result->Success(GetActiveAppInfo());
+    return;
+  }
+
+  if (method == "isFullscreenActive") {
+    result->Success(EncodableValue(IsFullscreenActive()));
+    return;
+  }
+
+  if (method == "pollMessengerWindows") {
+    result->Success(PollMessengerWindows());
+    return;
+  }
+
+  if (method == "focusWindow") {
+    int64_t hwnd_val = 0;
+    if (const auto* i64 = std::get_if<int64_t>(call.arguments())) {
+      hwnd_val = *i64;
+    } else if (const auto* i32 = std::get_if<int32_t>(call.arguments())) {
+      hwnd_val = static_cast<int64_t>(*i32);
+    }
+    result->Success(EncodableValue(FocusWindowByHandle(hwnd_val)));
+    return;
+  }
+
+  if (method == "setSystemDnd") {
+    const auto* enabled = std::get_if<bool>(call.arguments());
+    if (!enabled) {
+      result->Error("INVALID_ARGS", "Ожидался bool для setSystemDnd");
+      return;
+    }
+    result->Success(EncodableValue(TrySetSystemDnd(*enabled)));
+    return;
+  }
+
+  if (method == "playAlertSound") {
+    PlaySoundW(L"SystemNotification", nullptr, SND_ALIAS | SND_ASYNC);
+    result->Success();
+    return;
+  }
+
+  if (method == "quitApplication") {
+    if (window_ && window_->GetHandle()) {
+      PostMessageW(window_->GetHandle(), WM_CLOSE, 0, 0);
+    }
+    result->Success();
+    return;
+  }
+
+  if (method == "getMediaTrack") {
+    auto shared_result =
+        std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+            std::move(result));
+    std::thread([this, shared_result]() {
+      if (destroyed_.load()) {
+        return;
+      }
+      EncodableValue payload = FetchCurrentMediaTrack();
+      PostToUiThread([shared_result, payload = std::move(payload)]() {
+        shared_result->Success(payload);
+      });
+    }).detach();
+    return;
+  }
+
+  if (method == "sendMediaCommand") {
+    const auto* cmd = std::get_if<std::string>(call.arguments());
+    if (!cmd) {
+      result->Error("INVALID_ARGS", "Ожидалась строка команды");
+      return;
+    }
+    const std::string command = *cmd;
+    auto shared_result =
+        std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+            std::move(result));
+    std::thread([this, command, shared_result]() {
+      if (destroyed_.load()) {
+        return;
+      }
+      const bool ok = ExecuteMediaCommand(command);
+      PostToUiThread([shared_result, ok]() {
+        shared_result->Success(EncodableValue(ok));
+      });
+    }).detach();
+    return;
+  }
+
+  result->NotImplemented();
+}
+
+EncodableValue NativeBridge::FetchCurrentMediaTrack() {
+  EncodableMap map;
+  map[EncodableValue("title")] = EncodableValue("");
+  map[EncodableValue("artist")] = EncodableValue("");
+  map[EncodableValue("album")] = EncodableValue("");
+  map[EncodableValue("status")] = EncodableValue("stopped");
+  map[EncodableValue("sourceAppId")] = EncodableValue("");
+  map[EncodableValue("positionMs")] = EncodableValue(static_cast<int64_t>(0));
+  map[EncodableValue("durationMs")] = EncodableValue(static_cast<int64_t>(0));
+
+  try {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  } catch (...) {
+    // Поток уже может быть инициализирован с другой моделью апартамента.
+  }
+
+  try {
+    using namespace winrt::Windows::Media::Control;
+    using namespace winrt::Windows::Storage::Streams;
+
+    auto manager_op = GlobalSystemMediaTransportControlsSessionManager::RequestAsync();
+    if (!manager_op) {
+      return EncodableValue(map);
+    }
+    auto manager = manager_op.get();
+    if (!manager) {
+      return EncodableValue(map);
+    }
+
+    auto session = manager.GetCurrentSession();
+    if (!session) {
+      return EncodableValue(map);
+    }
+
+    const std::string source_app = WideToUtf8(session.SourceAppUserModelId().c_str());
+    map[EncodableValue("sourceAppId")] = EncodableValue(source_app);
+
+    if (auto playback = session.GetPlaybackInfo()) {
+      switch (playback.PlaybackStatus()) {
+        case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing:
+          map[EncodableValue("status")] = EncodableValue("playing");
+          break;
+        case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused:
+          map[EncodableValue("status")] = EncodableValue("paused");
+          break;
+        case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped:
+        case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed:
+          map[EncodableValue("status")] = EncodableValue("stopped");
+          break;
+        default:
+          map[EncodableValue("status")] = EncodableValue("unknown");
+          break;
+      }
+    }
+
+    if (auto timeline = session.GetTimelineProperties()) {
+      const auto duration_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              timeline.EndTime() - timeline.StartTime())
+              .count();
+      const auto position_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              timeline.Position() - timeline.StartTime())
+              .count();
+      map[EncodableValue("durationMs")] =
+          EncodableValue(static_cast<int64_t>(std::max<int64_t>(0, duration_ms)));
+      map[EncodableValue("positionMs")] =
+          EncodableValue(static_cast<int64_t>(std::max<int64_t>(0, position_ms)));
+    }
+
+    auto props_op = session.TryGetMediaPropertiesAsync();
+    if (props_op) {
+      auto props = props_op.get();
+      if (props) {
+        const std::string title = WideToUtf8(props.Title().c_str());
+        const std::string artist = WideToUtf8(props.Artist().c_str());
+        const std::string album = WideToUtf8(props.AlbumTitle().c_str());
+
+        map[EncodableValue("title")] = EncodableValue(title);
+        map[EncodableValue("artist")] = EncodableValue(artist);
+        map[EncodableValue("album")] = EncodableValue(album);
+
+        const std::string thumb_key = title + "|" + artist;
+        std::vector<uint8_t> thumb_bytes;
+        bool cache_hit = false;
+
+        {
+          std::lock_guard<std::mutex> lock(thumb_cache_mutex_);
+          if (thumb_key == cached_thumb_key_ && !thumb_key.empty()) {
+            thumb_bytes = cached_thumb_bytes_;
+            cache_hit = true;
+          }
+        }
+
+        if (!cache_hit) {
+          auto thumb_ref = props.Thumbnail();
+          if (thumb_ref) {
+            auto open_op = thumb_ref.OpenReadAsync();
+            if (open_op) {
+              auto stream = open_op.get();
+              if (stream) {
+                const uint64_t raw_size = stream.Size();
+                // Ограничиваем размер обложки (до 4 МБ) для безопасности памяти.
+                if (raw_size > 0 && raw_size <= 4 * 1024 * 1024) {
+                  Buffer buffer(static_cast<uint32_t>(raw_size));
+                  auto read_op = stream.ReadAsync(
+                      buffer, static_cast<uint32_t>(raw_size),
+                      InputStreamOptions::ReadAhead);
+                  if (read_op) {
+                    auto filled = read_op.get();
+                    if (filled && filled.Length() > 0) {
+                      const uint8_t* ptr = filled.data();
+                      thumb_bytes.assign(ptr, ptr + filled.Length());
+                    }
+                  }
+                }
+                stream.Close();
+              }
+            }
+          }
+
+          std::lock_guard<std::mutex> lock(thumb_cache_mutex_);
+          cached_thumb_key_ = thumb_key;
+          cached_thumb_bytes_ = thumb_bytes;
+        }
+
+        if (!thumb_bytes.empty()) {
+          map[EncodableValue("thumbnailBytes")] = EncodableValue(thumb_bytes);
+        }
+      }
+    }
+  } catch (...) {
+    // Любые сбои WinRT/COM перехватываются и не могут уронить приложение.
+  }
+
+  return EncodableValue(map);
+}
+
+bool NativeBridge::ExecuteMediaCommand(const std::string& command) {
+  try {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  } catch (...) {
+  }
+
+  try {
+    using namespace winrt::Windows::Media::Control;
+    auto manager_op = GlobalSystemMediaTransportControlsSessionManager::RequestAsync();
+    if (!manager_op) {
+      return false;
+    }
+    auto manager = manager_op.get();
+    if (!manager) {
+      return false;
+    }
+    auto session = manager.GetCurrentSession();
+    if (!session) {
+      return false;
+    }
+
+    if (command == "playPause") {
+      auto op = session.TryTogglePlayPauseAsync();
+      return op ? op.get() : false;
+    }
+    if (command == "next") {
+      auto op = session.TrySkipNextAsync();
+      return op ? op.get() : false;
+    }
+    if (command == "previous") {
+      auto op = session.TrySkipPreviousAsync();
+      return op ? op.get() : false;
+    }
+  } catch (...) {
+  }
+  return false;
+}
+
+EncodableValue NativeBridge::GetActiveAppInfo() {
+  HWND fg = GetForegroundWindow();
+  if (!fg || (window_ && fg == window_->GetHandle())) {
+    return EncodableValue();
+  }
+
+  const std::string cls = GetWindowClassUtf8(fg);
+  if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+      cls == "Shell_SecondaryTrayWnd") {
+    return EncodableValue();
+  }
+
+  DWORD pid = 0;
+  GetWindowThreadProcessId(fg, &pid);
+  if (pid == 0 || pid == GetCurrentProcessId()) {
+    return EncodableValue();
+  }
+
+  const std::string proc = GetProcessBaseName(pid);
+  if (proc.empty()) {
+    return EncodableValue();
+  }
+
+  EncodableMap map;
+  map[EncodableValue("processName")] = EncodableValue(proc);
+  map[EncodableValue("windowTitle")] = EncodableValue(GetWindowTitleUtf8(fg));
+  return EncodableValue(map);
+}
+
+bool NativeBridge::IsFullscreenActive() {
+  // 1. Официальное состояние уведомлений оболочки Windows (игры Direct3D, презентации).
+  QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
+  if (SUCCEEDED(SHQueryUserNotificationState(&state))) {
+    if (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN ||
+        state == QUNS_PRESENTATION_MODE) {
+      return true;
+    }
+  }
+
+  // 2. Проверка borderless fullscreen игр и полноэкранного видео в браузере.
+  HWND fg = GetForegroundWindow();
+  if (!fg || (window_ && fg == window_->GetHandle())) {
+    return false;
+  }
+
+  DWORD pid = 0;
+  GetWindowThreadProcessId(fg, &pid);
+  if (pid == GetCurrentProcessId()) {
+    return false;
+  }
+
+  const std::string cls = GetWindowClassUtf8(fg);
+  if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+      cls == "Shell_SecondaryTrayWnd") {
+    return false;
+  }
+
+  RECT win_rect{};
+  if (!GetWindowRect(fg, &win_rect)) {
+    return false;
+  }
+
+  HMONITOR monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  if (!GetMonitorInfoW(monitor, &mi)) {
+    return false;
+  }
+
+  const bool covers_monitor =
+      win_rect.left <= mi.rcMonitor.left &&
+      win_rect.top <= mi.rcMonitor.top &&
+      win_rect.right >= mi.rcMonitor.right &&
+      win_rect.bottom >= mi.rcMonitor.bottom;
+
+  if (!covers_monitor) {
+    return false;
+  }
+
+  // Исключаем обычные развёрнутые окна с заголовком — только безрамочный полноэкранный режим.
+  const LONG style = GetWindowLongW(fg, GWL_STYLE);
+  const bool has_caption = (style & WS_CAPTION) == WS_CAPTION;
+  return !has_caption;
+}
+
+EncodableValue NativeBridge::PollMessengerWindows() {
+  MessengerEnumContext ctx{};
+  ctx.own_hwnd = window_ ? window_->GetHandle() : nullptr;
+  EnumWindows(EnumMessengerWindowsProc, reinterpret_cast<LPARAM>(&ctx));
+  return EncodableValue(std::move(ctx.results));
+}
+
+bool NativeBridge::FocusWindowByHandle(int64_t hwnd_value) {
+  if (hwnd_value == 0) {
+    return false;
+  }
+  HWND target = reinterpret_cast<HWND>(static_cast<intptr_t>(hwnd_value));
+  if (!IsWindow(target)) {
+    return false;
+  }
+  if (IsIconic(target)) {
+    ShowWindow(target, SW_RESTORE);
+  }
+  return SetForegroundWindow(target) != FALSE;
+}
+
+bool NativeBridge::TrySetSystemDnd(bool enabled) {
+  // Обновляем параметр показа системных всплывающих уведомлений в профиле пользователя.
+  HKEY key = nullptr;
+  const LONG opened = RegCreateKeyExW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", 0,
+      nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key, nullptr);
+  if (opened != ERROR_SUCCESS || !key) {
+    return false;
+  }
+  const DWORD toast_enabled = enabled ? 0 : 1;
+  const LONG written = RegSetValueExW(
+      key, L"ToastEnabled", 0, REG_DWORD,
+      reinterpret_cast<const BYTE*>(&toast_enabled), sizeof(toast_enabled));
+  RegCloseKey(key);
+  return written == ERROR_SUCCESS;
+}
+
