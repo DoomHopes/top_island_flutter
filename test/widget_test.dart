@@ -70,6 +70,11 @@ void main() {
     // Вкладка «Заметки» скрыта из верхней панели.
     expect(find.byIcon(Icons.sticky_note_2_rounded), findsNothing);
 
+    // На главном экране отображаются индикаторы CPU, RAM и GPU.
+    expect(find.text('CPU'), findsOneWidget);
+    expect(find.text('RAM'), findsOneWidget);
+    expect(find.text('GPU'), findsOneWidget);
+
     // Нажатие на Telegram на главном экране вызывает openOrFocusApp.
     await tester.tap(find.text('Telegram'));
     await tester.pumpAndSettle();

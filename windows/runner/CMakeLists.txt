@@ -31,6 +31,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE
   "shell32.lib"
   "winmm.lib"
   "psapi.lib"
+  "pdh.lib"
   "comdlg32.lib"
   "windowsapp.lib"
 )

@@ -5,6 +5,7 @@
 #include <flutter/flutter_engine.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include <pdh.h>
 #include <windows.h>
 
 #include <atomic>
@@ -56,6 +57,10 @@ class NativeBridge {
   bool TrySetSystemDnd(bool enabled);
   bool IsRunOnStartupEnabled();
   bool SetRunOnStartup(bool enabled);
+  flutter::EncodableValue GetSystemMetricsSnapshot();
+  void InitGpuPdhQuery();
+  double SampleCpuPercent();
+  double SampleGpuPercent();
 
   Win32Window* window_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
@@ -68,6 +73,15 @@ class NativeBridge {
   std::mutex thumb_cache_mutex_;
   std::string cached_thumb_key_;
   std::vector<uint8_t> cached_thumb_bytes_;
+
+  // Состояние расчёта загрузки CPU и PDH-запроса GPU.
+  bool cpu_times_initialized_ = false;
+  uint64_t prev_cpu_idle_ = 0;
+  uint64_t prev_cpu_kernel_ = 0;
+  uint64_t prev_cpu_user_ = 0;
+  PDH_HQUERY gpu_pdh_query_ = nullptr;
+  PDH_HCOUNTER gpu_pdh_counter_ = nullptr;
+  bool gpu_pdh_primed_ = false;
 };
 
 #endif  // RUNNER_NATIVE_BRIDGE_H_

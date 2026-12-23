@@ -3,6 +3,7 @@
 #include <appmodel.h>
 #include <commdlg.h>
 #include <mmsystem.h>
+#include <pdhmsg.h>
 #include <psapi.h>
 #include <shellapi.h>
 #include <winrt/Windows.ApplicationModel.h>
@@ -42,6 +43,11 @@ std::string WideToUtf8(const std::wstring& wide) {
   WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
                       utf8.data(), size, nullptr, nullptr);
   return utf8;
+}
+
+uint64_t FileTimeToUInt64(const FILETIME& ft) {
+  return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) |
+         static_cast<uint64_t>(ft.dwLowDateTime);
 }
 
 std::wstring Utf8ToWide(const std::string& utf8) {
@@ -378,6 +384,9 @@ BOOL CALLBACK EnumMessengerWindowsProc(HWND hwnd, LPARAM lparam) {
 
 NativeBridge::NativeBridge(flutter::FlutterEngine* engine, Win32Window* window)
     : window_(window) {
+  InitGpuPdhQuery();
+  SampleCpuPercent();
+
   channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
       engine->messenger(), "top_island/native",
       &flutter::StandardMethodCodec::GetInstance());
@@ -393,6 +402,11 @@ NativeBridge::~NativeBridge() {
   destroyed_.store(true);
   if (channel_) {
     channel_->SetMethodCallHandler(nullptr);
+  }
+  if (gpu_pdh_query_) {
+    PdhCloseQuery(gpu_pdh_query_);
+    gpu_pdh_query_ = nullptr;
+    gpu_pdh_counter_ = nullptr;
   }
 }
 
@@ -460,6 +474,11 @@ void NativeBridge::HandleMethodCall(
 
   if (method == "getActiveAppInfo") {
     result->Success(GetActiveAppInfo());
+    return;
+  }
+
+  if (method == "getSystemMetrics") {
+    result->Success(GetSystemMetricsSnapshot());
     return;
   }
 
@@ -1257,5 +1276,138 @@ bool NativeBridge::SetRunOnStartup(bool enabled) {
 
   RegCloseKey(key);
   return status == ERROR_SUCCESS;
+}
+
+void NativeBridge::InitGpuPdhQuery() {
+  if (gpu_pdh_query_) {
+    return;
+  }
+  if (PdhOpenQueryW(nullptr, 0, &gpu_pdh_query_) != ERROR_SUCCESS) {
+    gpu_pdh_query_ = nullptr;
+    return;
+  }
+  // Используем стандартный счётчик 3D-движков GPU (как в Диспетчере задач Windows).
+  PDH_STATUS st = PdhAddEnglishCounterW(
+      gpu_pdh_query_, L"\\GPU Engine(*engtype_3D)\\Utilization Percentage", 0,
+      &gpu_pdh_counter_);
+  if (st != ERROR_SUCCESS) {
+    st = PdhAddEnglishCounterW(
+        gpu_pdh_query_, L"\\GPU Engine(*)\\Utilization Percentage", 0,
+        &gpu_pdh_counter_);
+  }
+  if (st != ERROR_SUCCESS) {
+    PdhCloseQuery(gpu_pdh_query_);
+    gpu_pdh_query_ = nullptr;
+    gpu_pdh_counter_ = nullptr;
+    return;
+  }
+  PdhCollectQueryData(gpu_pdh_query_);
+  gpu_pdh_primed_ = true;
+}
+
+double NativeBridge::SampleCpuPercent() {
+  FILETIME idle_ft{}, kernel_ft{}, user_ft{};
+  if (!GetSystemTimes(&idle_ft, &kernel_ft, &user_ft)) {
+    return 0.0;
+  }
+  const uint64_t idle = FileTimeToUInt64(idle_ft);
+  const uint64_t kernel = FileTimeToUInt64(kernel_ft);
+  const uint64_t user = FileTimeToUInt64(user_ft);
+
+  if (!cpu_times_initialized_) {
+    prev_cpu_idle_ = idle;
+    prev_cpu_kernel_ = kernel;
+    prev_cpu_user_ = user;
+    cpu_times_initialized_ = true;
+    return 0.0;
+  }
+
+  const uint64_t d_idle = idle - prev_cpu_idle_;
+  const uint64_t d_kernel = kernel - prev_cpu_kernel_;
+  const uint64_t d_user = user - prev_cpu_user_;
+
+  prev_cpu_idle_ = idle;
+  prev_cpu_kernel_ = kernel;
+  prev_cpu_user_ = user;
+
+  const uint64_t total = d_kernel + d_user;
+  if (total == 0) {
+    return 0.0;
+  }
+  const double busy = static_cast<double>(total - d_idle);
+  const double pct = (busy / static_cast<double>(total)) * 100.0;
+  return std::clamp(pct, 0.0, 100.0);
+}
+
+double NativeBridge::SampleGpuPercent() {
+  if (!gpu_pdh_query_ || !gpu_pdh_counter_) {
+    return -1.0;
+  }
+  if (PdhCollectQueryData(gpu_pdh_query_) != ERROR_SUCCESS) {
+    return -1.0;
+  }
+  if (!gpu_pdh_primed_) {
+    gpu_pdh_primed_ = true;
+    return 0.0;
+  }
+
+  DWORD buffer_size = 0;
+  DWORD item_count = 0;
+  PDH_STATUS st = PdhGetFormattedCounterArrayW(
+      gpu_pdh_counter_, PDH_FMT_DOUBLE, &buffer_size, &item_count, nullptr);
+  if (st != static_cast<PDH_STATUS>(PDH_MORE_DATA) || buffer_size == 0 ||
+      item_count == 0) {
+    return 0.0;
+  }
+
+  std::vector<uint8_t> buffer(buffer_size);
+  auto* items =
+      reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
+  st = PdhGetFormattedCounterArrayW(gpu_pdh_counter_, PDH_FMT_DOUBLE,
+                                    &buffer_size, &item_count, items);
+  if (st != ERROR_SUCCESS) {
+    return -1.0;
+  }
+
+  double total_gpu = 0.0;
+  for (DWORD i = 0; i < item_count; ++i) {
+    if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA ||
+        items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA) {
+      const double v = items[i].FmtValue.doubleValue;
+      if (v > 0.0) {
+        total_gpu += v;
+      }
+    }
+  }
+  return std::clamp(total_gpu, 0.0, 100.0);
+}
+
+EncodableValue NativeBridge::GetSystemMetricsSnapshot() {
+  const double cpu = SampleCpuPercent();
+
+  double ram_percent = 0.0;
+  double ram_used_gb = 0.0;
+  double ram_total_gb = 0.0;
+  MEMORYSTATUSEX mem{};
+  mem.dwLength = sizeof(mem);
+  if (GlobalMemoryStatusEx(&mem)) {
+    ram_percent = static_cast<double>(mem.dwMemoryLoad);
+    constexpr double kBytesPerGb = 1024.0 * 1024.0 * 1024.0;
+    ram_total_gb = static_cast<double>(mem.ullTotalPhys) / kBytesPerGb;
+    ram_used_gb =
+        static_cast<double>(mem.ullTotalPhys - mem.ullAvailPhys) / kBytesPerGb;
+  }
+
+  const double gpu = SampleGpuPercent();
+
+  EncodableMap map;
+  map[EncodableValue("cpuPercent")] = EncodableValue(cpu);
+  map[EncodableValue("ramPercent")] = EncodableValue(ram_percent);
+  map[EncodableValue("ramUsedGb")] = EncodableValue(ram_used_gb);
+  map[EncodableValue("ramTotalGb")] = EncodableValue(ram_total_gb);
+  if (gpu >= 0.0) {
+    map[EncodableValue("gpuPercent")] = EncodableValue(gpu);
+  }
+  return EncodableValue(std::move(map));
 }
 

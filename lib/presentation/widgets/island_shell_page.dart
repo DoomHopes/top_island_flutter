@@ -54,6 +54,7 @@ class _IslandShellPageState extends State<IslandShellPage> {
       root.calendarController,
       root.notesController,
       root.notificationsController,
+      root.systemMetricsController,
       root.screenTimeController,
       root.messengerAlertController,
     ]);

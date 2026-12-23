@@ -302,6 +302,7 @@ class _ActiveTabBody extends StatelessWidget {
           now: shell.now,
           use24HourClock: settingsCtrl.settings.use24HourClock,
           track: root.mediaController.track,
+          systemMetrics: root.systemMetricsController.metrics,
           messengerWindows: root.messengerAlertController.windows,
           useSystemUnreadCounts:
               root.notificationsController.isSystemListenerActive,

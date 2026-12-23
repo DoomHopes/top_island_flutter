@@ -11,6 +11,7 @@ import '../../data/repositories/windows_media_repository.dart';
 import '../../data/repositories/windows_messenger_monitor_repository.dart';
 import '../../data/repositories/windows_sound_repository.dart';
 import '../../data/repositories/windows_startup_repository.dart';
+import '../../data/repositories/windows_system_metrics_repository.dart';
 import '../../data/repositories/windows_system_notification_repository.dart';
 import '../../data/repositories/windows_window_control_repository.dart';
 import '../../presentation/controllers/calendar_controller.dart';
@@ -22,6 +23,7 @@ import '../../presentation/controllers/notifications_controller.dart';
 import '../../presentation/controllers/screen_time_controller.dart';
 import '../../presentation/controllers/settings_controller.dart';
 import '../../presentation/controllers/stopwatch_controller.dart';
+import '../../presentation/controllers/system_metrics_controller.dart';
 import '../../presentation/controllers/timer_controller.dart';
 
 /// Композиционный корень (DI): связывает слои data и presentation через абстракции.
@@ -35,6 +37,7 @@ final class AppCompositionRoot {
     required this.calendarController,
     required this.notesController,
     required this.notificationsController,
+    required this.systemMetricsController,
     required this.screenTimeController,
     required this.messengerAlertController,
   });
@@ -53,6 +56,7 @@ final class AppCompositionRoot {
     final soundRepo = WindowsSoundRepository(native);
     final notesRepo = LocalNotesRepository(storage);
     final systemNotifRepo = WindowsSystemNotificationRepository(native);
+    final systemMetricsRepo = WindowsSystemMetricsRepository(native);
     final mediaRepo = WindowsMediaRepository(native);
     final windowRepo = WindowsWindowControlRepository(native);
     final fullscreenRepo = WindowsFullscreenDetectorRepository(native);
@@ -103,6 +107,7 @@ final class AppCompositionRoot {
       onNewNotification: shellController.showSystemNotification,
       onIncomingCall: shellController.showIncomingCall,
     );
+    final systemMetricsController = SystemMetricsController(systemMetricsRepo);
     final screenTimeController = ScreenTimeController(
       repository: screenTimeRepo,
     );
@@ -127,6 +132,7 @@ final class AppCompositionRoot {
       calendarController: calendarController,
       notesController: notesController,
       notificationsController: notificationsController,
+      systemMetricsController: systemMetricsController,
       screenTimeController: screenTimeController,
       messengerAlertController: messengerAlertController,
     );
@@ -140,6 +146,7 @@ final class AppCompositionRoot {
   final CalendarController calendarController;
   final NotesController notesController;
   final NotificationsController notificationsController;
+  final SystemMetricsController systemMetricsController;
   final ScreenTimeController screenTimeController;
   final MessengerAlertController messengerAlertController;
 
@@ -149,6 +156,7 @@ final class AppCompositionRoot {
     await notesController.initialize();
     shellController.start();
     mediaController.startPolling();
+    systemMetricsController.startPolling();
     unawaited(notificationsController.initialize());
     unawaited(screenTimeController.start());
     messengerAlertController.startPolling();
@@ -158,6 +166,7 @@ final class AppCompositionRoot {
   void dispose() {
     messengerAlertController.dispose();
     screenTimeController.dispose();
+    systemMetricsController.dispose();
     notificationsController.dispose();
     notesController.dispose();
     calendarController.dispose();

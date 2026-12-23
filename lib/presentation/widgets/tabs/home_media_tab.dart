@@ -3,9 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/utils/duration_formatter.dart';
 import '../../../domain/entities/media_track.dart';
 import '../../../domain/entities/messenger_alert.dart';
+import '../../../domain/entities/system_metrics.dart';
 import '../../theme/island_theme_presets.dart';
 
-/// Главная вкладка острова: часы, дата, медиаплеер и статус мессенджеров.
+/// Главная вкладка острова: часы, медиаплеер, загрузка CPU/RAM/GPU и мессенджеры.
 class HomeMediaTab extends StatelessWidget {
   const HomeMediaTab({
     super.key,
@@ -13,6 +14,7 @@ class HomeMediaTab extends StatelessWidget {
     required this.now,
     required this.use24HourClock,
     required this.track,
+    required this.systemMetrics,
     required this.messengerWindows,
     required this.useSystemUnreadCounts,
     required this.telegramUnreadCount,
@@ -25,6 +27,7 @@ class HomeMediaTab extends StatelessWidget {
   final DateTime now;
   final bool use24HourClock;
   final MediaTrack track;
+  final SystemMetrics systemMetrics;
   final List<MessengerWindowState> messengerWindows;
   final bool useSystemUnreadCounts;
   final int telegramUnreadCount;
@@ -43,13 +46,18 @@ class HomeMediaTab extends StatelessWidget {
             now: now,
             use24HourClock: use24HourClock,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           _MediaPlayerCard(
             palette: palette,
             track: track,
             onCommand: onCommand,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
+          _SystemMetricsStrip(
+            palette: palette,
+            metrics: systemMetrics,
+          ),
+          const SizedBox(height: 8),
           _MessengerQuickStrip(
             palette: palette,
             windows: messengerWindows,
@@ -324,6 +332,164 @@ class _MediaControlButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SystemMetricsStrip extends StatelessWidget {
+  const _SystemMetricsStrip({
+    required this.palette,
+    required this.metrics,
+  });
+
+  final IslandPalette palette;
+  final SystemMetrics metrics;
+
+  @override
+  Widget build(BuildContext context) {
+    final ramDetail = metrics.ramTotalGb > 0
+        ? '${metrics.ramUsedGb.toStringAsFixed(1)}/${metrics.ramTotalGb.toStringAsFixed(0)} ГБ'
+        : '${metrics.ramPercent.round()}%';
+
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: _MetricTile(
+            palette: palette,
+            icon: Icons.memory_rounded,
+            label: 'CPU',
+            valueText: '${metrics.cpuPercent.round()}%',
+            subText: 'Процессор',
+            fraction: metrics.cpuPercent / 100.0,
+            baseColor: palette.accent,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _MetricTile(
+            palette: palette,
+            icon: Icons.storage_rounded,
+            label: 'RAM',
+            valueText: '${metrics.ramPercent.round()}%',
+            subText: ramDetail,
+            fraction: metrics.ramPercent / 100.0,
+            baseColor: const Color(0xFF8B5CF6),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _MetricTile(
+            palette: palette,
+            icon: Icons.developer_board_rounded,
+            label: 'GPU',
+            valueText: metrics.gpuPercent != null
+                ? '${metrics.gpuPercent!.round()}%'
+                : '—',
+            subText: 'Видеокарта',
+            fraction: (metrics.gpuPercent ?? 0) / 100.0,
+            baseColor: const Color(0xFF10B981),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MetricTile extends StatelessWidget {
+  const _MetricTile({
+    required this.palette,
+    required this.icon,
+    required this.label,
+    required this.valueText,
+    required this.fraction,
+    required this.baseColor,
+    this.subText,
+  });
+
+  final IslandPalette palette;
+  final IconData icon;
+  final String label;
+  final String valueText;
+  final double fraction;
+  final Color baseColor;
+  final String? subText;
+
+  @override
+  Widget build(BuildContext context) {
+    final safeFraction = fraction.clamp(0.0, 1.0);
+    final Color barColor = safeFraction >= 0.90
+        ? palette.danger
+        : (safeFraction >= 0.75 ? palette.warning : baseColor);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(icon, size: 13, color: barColor),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                valueText,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: safeFraction),
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOutCubic,
+              builder: (context, animatedValue, _) {
+                return LinearProgressIndicator(
+                  value: animatedValue,
+                  minHeight: 4,
+                  backgroundColor: palette.border,
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                );
+              },
+            ),
+          ),
+          if (subText != null) ...<Widget>[
+            const SizedBox(height: 3),
+            Text(
+              subText!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: palette.textMuted,
+                fontSize: 9.5,
+                fontFeatures: const <FontFeature>[
+                  FontFeature.tabularFigures(),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
