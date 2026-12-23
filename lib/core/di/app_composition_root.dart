@@ -50,7 +50,8 @@ final class AppCompositionRoot {
     JsonStorageDataSource? storageDataSource,
     TalkerAppLogger? logger,
   }) {
-    final talkerLogger = logger ?? TalkerAppLogger();
+    final talkerLogger = logger ??
+        TalkerAppLogger(enableFileLogging: storageDataSource == null);
     final native =
         nativeDataSource ?? WindowsNativeDataSource(logger: talkerLogger);
     final storage = storageDataSource ?? LocalJsonStorageDataSource();
@@ -118,7 +119,7 @@ final class AppCompositionRoot {
       logger: talkerLogger,
     );
     native.setNotificationSignalHandler(
-      () => unawaited(notificationsController.pollOnce()),
+      () => unawaited(notificationsController.pollOnce(fromSignal: true)),
     );
     final systemMetricsController = SystemMetricsController(systemMetricsRepo);
     final screenTimeController = ScreenTimeController(
@@ -168,6 +169,10 @@ final class AppCompositionRoot {
   /// Инициализирует сохранённые настройки и запускает фоновые сервисы.
   Future<void> initialize() async {
     talkerLogger.info('Запуск Top Island...');
+    final logPath = talkerLogger.logFilePath;
+    if (logPath != null) {
+      talkerLogger.debug('Файл логов: $logPath');
+    }
     await settingsController.initialize();
     await notesController.initialize();
     shellController.start();

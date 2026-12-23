@@ -96,7 +96,7 @@ final class NotificationsController extends ChangeNotifier {
   }
 
   /// Выполняет один цикл перехвата уведомлений (с фильтрацией mute-чатов и звонков).
-  Future<void> pollOnce() async {
+  Future<void> pollOnce({bool fromSignal = false}) async {
     if (_isPolling ||
         _disposed ||
         _accessStatus is! NotificationAccessAllowed) {
@@ -104,12 +104,25 @@ final class NotificationsController extends ChangeNotifier {
     }
     _isPolling = true;
     try {
+      final onlyMessengersFlag = _onlyMessengers();
       final result = await _repository.pollNotifications(
         removeFromActionCenter: _shouldRemoveFromActionCenter(),
-        onlyMessengers: _onlyMessengers(),
+        onlyMessengers: onlyMessengersFlag,
       );
+      if (result.failureOrNull case final failure?) {
+        _logger?.warning('Ошибка опроса уведомлений Windows: ${failure.message}');
+        return;
+      }
       final incoming = result.valueOrNull;
-      if (incoming == null || incoming.isEmpty || _disposed) return;
+      if (incoming == null || incoming.isEmpty || _disposed) {
+        if (fromSignal && !_disposed) {
+          _logger?.debug(
+            'Push-сигнал обработан, новых уведомлений нет '
+            '(onlyMessengers=$onlyMessengersFlag)',
+          );
+        }
+        return;
+      }
 
       final mutedLower = _getMutedSenders()
           .map((s) => s.trim().toLowerCase())
@@ -160,6 +173,10 @@ final class NotificationsController extends ChangeNotifier {
       if (_isBannerAllowed()) {
         _onNewNotification(latest);
         _playNotificationSound(latest);
+      } else {
+        _logger?.debug(
+          'Баннер уведомления #${latest.id} пропущен (активен DND или уведомления отключены)',
+        );
       }
     } finally {
       _isPolling = false;
@@ -325,7 +342,12 @@ final class NotificationsController extends ChangeNotifier {
   }
 
   void _playNotificationSound(SystemNotification notification) {
-    if (!_isSoundAllowed()) return;
+    if (!_isSoundAllowed()) {
+      _logger?.debug(
+        'Звук уведомления #${notification.id} пропущен (DND или звуки отключены)',
+      );
+      return;
+    }
     final soundKind = _soundKindFor(notification);
     unawaited(
       _soundRepository.play(

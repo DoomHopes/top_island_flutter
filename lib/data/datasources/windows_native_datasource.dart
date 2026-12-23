@@ -27,6 +27,7 @@ final class WindowsNativeDataSource implements NativeBridgeDataSource {
 
   Future<Object?> _handleIncomingCall(MethodCall call) async {
     if (call.method == 'onSystemNotificationSignal') {
+      _logger?.debug('Получен push-сигнал UserNotificationListener от Windows');
       _notificationSignalHandler?.call();
     }
     return null;
