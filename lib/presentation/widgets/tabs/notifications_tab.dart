@@ -472,7 +472,18 @@ class _NotificationCard extends StatelessWidget {
                   color: color.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, color: color, size: 15),
+                clipBehavior: Clip.antiAlias,
+                child: item.iconBytes != null
+                    ? Image.memory(
+                        item.iconBytes!,
+                        width: 28,
+                        height: 28,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) =>
+                            Icon(icon, color: color, size: 15),
+                      )
+                    : Icon(icon, color: color, size: 15),
               ),
               const SizedBox(width: 8),
               Expanded(

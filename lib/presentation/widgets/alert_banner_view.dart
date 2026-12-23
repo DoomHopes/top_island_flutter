@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/entities/messenger_alert.dart';
@@ -159,13 +161,15 @@ class _AlertBannerViewState extends State<AlertBannerView>
     final palette = widget.palette;
     final badgeColor = AlertBannerView.accentColorFor(banner, palette);
 
-    final (IconData icon, String title, String subtitle) = switch (banner) {
+    final (IconData icon, String title, String subtitle, Uint8List? iconBytes) =
+        switch (banner) {
       MessengerIslandBanner(:final alert) => (
           alert.kind == MessengerKind.telegram
               ? Icons.send_rounded
               : Icons.forum_rounded,
           alert.title,
           alert.subtitle,
+          null,
         ),
       SystemNotificationBanner(:final notification) => (
           switch (notification.messengerKind) {
@@ -177,16 +181,19 @@ class _AlertBannerViewState extends State<AlertBannerView>
           notification.body.isNotEmpty
               ? notification.body
               : notification.appName,
+          notification.iconBytes,
         ),
       TimerFinishedBanner() => (
           Icons.alarm_on_rounded,
           'Таймер завершён',
           'Нажмите, чтобы открыть',
+          null,
         ),
       IncomingCallBanner() => (
           Icons.call_rounded,
           'Звонок',
           '',
+          null,
         ),
     };
 
@@ -227,7 +234,20 @@ class _AlertBannerViewState extends State<AlertBannerView>
                         ),
                       );
                     },
-                    child: Icon(icon, color: badgeColor, size: 14),
+                    child: iconBytes != null
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.memory(
+                              iconBytes,
+                              width: 26,
+                              height: 26,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                              errorBuilder: (_, _, _) =>
+                                  Icon(icon, color: badgeColor, size: 14),
+                            ),
+                          )
+                        : Icon(icon, color: badgeColor, size: 14),
                   ),
                   const SizedBox(width: 9),
                   Expanded(

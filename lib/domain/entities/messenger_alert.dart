@@ -14,6 +14,7 @@ final class MessengerWindowState {
     required this.hwnd,
     required this.windowTitle,
     required this.unreadCount,
+    this.directMentionCount = 0,
     this.isCallWindow = false,
   });
 
@@ -28,6 +29,9 @@ final class MessengerWindowState {
 
   /// Количество непрочитанных сообщений (0, если нет).
   final int unreadCount;
+
+  /// Количество прямых ЛС / `@упоминаний` из счётчика `(N)` в заголовке окна.
+  final int directMentionCount;
 
   /// Признак отдельного всплывающего окна звонка (например, Telegram Call).
   final bool isCallWindow;

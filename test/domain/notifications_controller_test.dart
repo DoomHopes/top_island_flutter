@@ -89,6 +89,7 @@ void main() {
           'receivedAtMs': 1766480000000,
           'messengerKind': 'telegram',
           'isIncomingCall': true,
+          'iconBytes': <int>[137, 80, 78, 71],
         },
       ]);
 
@@ -96,6 +97,8 @@ void main() {
       expect(items.first.id, 42);
       expect(items.first.isIncomingCall, isTrue);
       expect(items.first.messengerKind, MessengerKind.telegram);
+      expect(items.first.iconBytes, isNotNull);
+      expect(items.first.iconBytes!.length, 4);
     });
 
     test(
@@ -241,6 +244,52 @@ void main() {
           .triggerTestNotification(TestNotificationPreset.incomingCall);
       expect(testPreviews.last.isIncomingCall, isTrue);
       expect(soundRepo.played.last, (SoundEffectKind.incomingCall, true));
+
+      // Discord fallback работает, если не было недавнего системного Toast от Discord,
+      // и подавляется, если системный Toast от Discord уже пришёл.
+      final fbBanners = <SystemNotification>[];
+      final fbSounds = _FakeSoundRepository();
+      final fbController = NotificationsController(
+        repository: repo,
+        soundRepository: fbSounds,
+        shouldRemoveFromActionCenter: () => true,
+        onlyMessengers: () => false,
+        isBannerAllowed: () => true,
+        isSoundAllowed: () => true,
+        getMutedSenders: () => const <String>[],
+        getCustomSoundPath: (_) => null,
+        onNewNotification: fbBanners.add,
+        onIncomingCall: (_) {},
+      );
+      addTearDown(fbController.dispose);
+
+      fbController.reportDiscordDirectFallback(
+        directCount: 1,
+        windowTitle: '(1) Discord',
+      );
+      expect(fbBanners.length, 1);
+      expect(fbBanners.last.messengerKind, MessengerKind.discord);
+      expect(fbSounds.played.last, (SoundEffectKind.discordMessage, false));
+
+      // Если пришёл системный Toast от Discord, немедленный fallback пропускается (анти-дубль).
+      repo.nextBatch = <SystemNotification>[
+        SystemNotification(
+          id: 99,
+          appName: 'Discord',
+          appId: 'com.squirrel.Discord.Discord',
+          title: 'Друг',
+          body: 'Привет!',
+          receivedAt: DateTime.now(),
+          messengerKind: MessengerKind.discord,
+        ),
+      ];
+      await fbController.refreshAccessStatus();
+      final bannersAfterToast = fbBanners.length;
+      fbController.reportDiscordDirectFallback(
+        directCount: 2,
+        windowTitle: '(2) Discord',
+      );
+      expect(fbBanners.length, bannersAfterToast);
     });
   });
 }

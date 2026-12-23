@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../domain/entities/messenger_alert.dart';
 import '../../domain/entities/system_notification.dart';
 
@@ -46,6 +48,13 @@ abstract final class SystemNotificationDto {
       final isIncomingCall = item['isIncomingCall'] is bool
           ? item['isIncomingCall']! as bool
           : false;
+      final rawIcon = item['iconBytes'];
+      final Uint8List? iconBytes = switch (rawIcon) {
+        final Uint8List bytes when bytes.isNotEmpty =>
+          Uint8List.fromList(bytes),
+        final List<int> list when list.isNotEmpty => Uint8List.fromList(list),
+        _ => null,
+      };
 
       result.add(
         SystemNotification(
@@ -57,6 +66,7 @@ abstract final class SystemNotificationDto {
           receivedAt: receivedAt,
           messengerKind: messengerKind,
           isIncomingCall: isIncomingCall,
+          iconBytes: iconBytes,
         ),
       );
     }

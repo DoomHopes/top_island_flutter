@@ -13,6 +13,7 @@ final class MessengerAlertController extends ChangeNotifier {
     required this._isSystemListenerActive,
     required this._onNewAlert,
     required this._onCallWindowDetected,
+    this._onDiscordDirectMention,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -22,9 +23,12 @@ final class MessengerAlertController extends ChangeNotifier {
   final void Function(MessengerAlert alert) _onNewAlert;
   final void Function(MessengerKind kind, String windowTitle)
       _onCallWindowDetected;
+  final void Function(int directCount, String windowTitle)?
+      _onDiscordDirectMention;
   final DateTime Function() _clock;
 
   final Map<int, int> _lastUnreadByHwnd = <int, int>{};
+  final Map<int, int> _lastDirectByHwnd = <int, int>{};
   final Set<int> _activeCallHwnds = <int>{};
   List<MessengerWindowState> _windows = const <MessengerWindowState>[];
   Timer? _pollTimer;
@@ -76,6 +80,20 @@ final class MessengerAlertController extends ChangeNotifier {
         final previous = _lastUnreadByHwnd[win.hwnd] ?? 0;
         _lastUnreadByHwnd[win.hwnd] = win.unreadCount;
 
+        final previousDirect = _lastDirectByHwnd[win.hwnd] ?? 0;
+        _lastDirectByHwnd[win.hwnd] = win.directMentionCount;
+
+        // Для Discord число "(N)" в заголовке появляется только на ЛС и @упоминания
+        // (замьюченные каналы его не меняют) — используем как умный fallback даже при MSIX.
+        if (_initialized &&
+            win.kind == MessengerKind.discord &&
+            win.directMentionCount > previousDirect &&
+            _isSystemListenerActive() &&
+            _onDiscordDirectMention != null) {
+          _onDiscordDirectMention(win.directMentionCount, win.windowTitle);
+          continue;
+        }
+
         // Если активен MSIX UserNotificationListener, НЕ показываем баннеры по заголовку окна,
         // чтобы сообщения из замьюченных (mute) каналов никогда не тревожили пользователя.
         if (_initialized &&
@@ -105,6 +123,7 @@ final class MessengerAlertController extends ChangeNotifier {
         ..clear()
         ..addAll(currentCallHwnds);
       _lastUnreadByHwnd.removeWhere((hwnd, _) => !currentHwnds.contains(hwnd));
+      _lastDirectByHwnd.removeWhere((hwnd, _) => !currentHwnds.contains(hwnd));
       _initialized = true;
       _windows = List<MessengerWindowState>.unmodifiable(polled);
       notifyListeners();

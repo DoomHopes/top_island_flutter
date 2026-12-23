@@ -45,6 +45,8 @@ final class NotificationsController extends ChangeNotifier {
   List<SystemNotification> _history = const <SystemNotification>[];
   final Set<int> _seenIds = <int>{};
   final Map<MessengerKind, int> _unreadByMessenger = <MessengerKind, int>{};
+  final Map<MessengerKind, DateTime> _lastSystemNotificationAt =
+      <MessengerKind, DateTime>{};
 
   Timer? _pollTimer;
   bool _isPolling = false;
@@ -149,10 +151,14 @@ final class NotificationsController extends ChangeNotifier {
       if (newlyReceived.isEmpty) return;
 
       newlyReceived.sort((a, b) => b.receivedAt.compareTo(a.receivedAt));
+      final now = DateTime.now();
       for (final item in newlyReceived) {
         final kind = item.messengerKind;
-        if (kind != null && !item.isIncomingCall) {
-          _unreadByMessenger[kind] = (_unreadByMessenger[kind] ?? 0) + 1;
+        if (kind != null) {
+          _lastSystemNotificationAt[kind] = now;
+          if (!item.isIncomingCall) {
+            _unreadByMessenger[kind] = (_unreadByMessenger[kind] ?? 0) + 1;
+          }
         }
       }
 
@@ -204,6 +210,56 @@ final class NotificationsController extends ChangeNotifier {
       isIncomingCall: true,
     );
     _dispatchIncomingCall(synthetic);
+  }
+
+  /// Fallback-уведомление для ЛС и `@упоминаний` Discord по счётчику `(N)` в заголовке окна.
+  /// Не дублирует событие, если за последние 3 секунды уже приходил Windows Toast от Discord.
+  void reportDiscordDirectFallback({
+    required int directCount,
+    required String windowTitle,
+  }) {
+    if (_disposed || directCount <= 0) return;
+
+    final now = DateTime.now();
+    final lastSystem = _lastSystemNotificationAt[MessengerKind.discord];
+    if (lastSystem != null &&
+        now.difference(lastSystem) < const Duration(seconds: 3)) {
+      _logger?.debug(
+        'Discord fallback пропущен: системный Toast уже получен ранее',
+      );
+      return;
+    }
+
+    final synthetic = SystemNotification(
+      id: _syntheticId--,
+      appName: 'Discord',
+      appId: 'com.squirrel.Discord.Discord',
+      title: 'Discord',
+      body: directCount == 1
+          ? 'Новое личное сообщение или упоминание'
+          : 'Новых ЛС / упоминаний: $directCount',
+      receivedAt: now,
+      messengerKind: MessengerKind.discord,
+    );
+
+    _unreadByMessenger[MessengerKind.discord] =
+        (_unreadByMessenger[MessengerKind.discord] ?? 0) + 1;
+    _history = List<SystemNotification>.unmodifiable(
+      <SystemNotification>[synthetic, ..._history].take(_maxHistory),
+    );
+    _logger?.info(
+      'Discord fallback по заголовку окна "$windowTitle" (direct=$directCount)',
+    );
+    notifyListeners();
+
+    if (_isBannerAllowed()) {
+      _onNewNotification(synthetic);
+      _playNotificationSound(synthetic);
+    } else {
+      _logger?.debug(
+        'Баннер Discord fallback пропущен (активен DND или уведомления отключены)',
+      );
+    }
   }
 
   /// Отправляет тестовое уведомление выбранного типа для проверки баннера, анимации и звука.

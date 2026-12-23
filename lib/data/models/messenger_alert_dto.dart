@@ -25,6 +25,9 @@ abstract final class MessengerWindowDto {
       final unreadRaw = item['unreadCount'];
       final unread =
           unreadRaw is int ? unreadRaw : (unreadRaw is num ? unreadRaw.toInt() : 0);
+      final directRaw = item['directMentionCount'];
+      final direct =
+          directRaw is int ? directRaw : (directRaw is num ? directRaw.toInt() : 0);
       final isCallWindow = item['isCallWindow'] is bool
           ? item['isCallWindow']! as bool
           : false;
@@ -35,6 +38,7 @@ abstract final class MessengerWindowDto {
           hwnd: hwnd,
           windowTitle: title,
           unreadCount: unread < 0 ? 0 : unread,
+          directMentionCount: direct < 0 ? 0 : direct,
           isCallWindow: isCallWindow,
         ),
       );

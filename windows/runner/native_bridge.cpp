@@ -170,26 +170,37 @@ std::string GetWindowClassUtf8(HWND hwnd) {
   return WideToUtf8(std::wstring(cls, static_cast<size_t>(len)));
 }
 
-// Извлекает число непрочитанных сообщений из заголовка окна Telegram / Discord.
-int ParseUnreadCount(const std::string& title, const std::string& kind) {
+// Извлекает число прямых упоминаний / ЛС в скобках "(N)" без учёта точки "•".
+int ParseDirectParenCount(const std::string& title) {
   if (title.empty()) {
     return 0;
   }
   try {
-    // Типичный формат: "(3) Telegram", "Telegram (12)", "(2) Discord".
     static const std::regex kParenCount(R"(\((\d+)\))");
     std::smatch match;
     if (std::regex_search(title, match, kParenCount) && match.size() >= 2) {
       return std::stoi(match[1].str());
     }
-    // Для Discord при наличии непрочитанных без упоминания в заголовке часто ставится "• " или "● ".
-    if (kind == "discord") {
-      if (title.find("\xE2\x80\xA2") != std::string::npos ||
-          title.find("\xE2\x97\x8F") != std::string::npos) {
-        return 1;
-      }
-    }
   } catch (...) {
+  }
+  return 0;
+}
+
+// Извлекает число непрочитанных сообщений из заголовка окна Telegram / Discord.
+int ParseUnreadCount(const std::string& title, const std::string& kind) {
+  if (title.empty()) {
+    return 0;
+  }
+  const int paren_count = ParseDirectParenCount(title);
+  if (paren_count > 0) {
+    return paren_count;
+  }
+  // Для Discord при наличии непрочитанных без упоминания в заголовке часто ставится "• " или "● ".
+  if (kind == "discord") {
+    if (title.find("\xE2\x80\xA2") != std::string::npos ||
+        title.find("\xE2\x97\x8F") != std::string::npos) {
+      return 1;
+    }
   }
   return 0;
 }
@@ -368,6 +379,7 @@ BOOL CALLBACK EnumMessengerWindowsProc(HWND hwnd, LPARAM lparam) {
   }
 
   const int unread = ParseUnreadCount(title, kind);
+  const int direct_mentions = ParseDirectParenCount(title);
   const bool is_call_window = IsLikelyCallWindowTitle(kind, title);
   EncodableMap item;
   item[EncodableValue("kind")] = EncodableValue(kind);
@@ -375,6 +387,7 @@ BOOL CALLBACK EnumMessengerWindowsProc(HWND hwnd, LPARAM lparam) {
       EncodableValue(static_cast<int64_t>(reinterpret_cast<intptr_t>(hwnd)));
   item[EncodableValue("windowTitle")] = EncodableValue(title);
   item[EncodableValue("unreadCount")] = EncodableValue(unread);
+  item[EncodableValue("directMentionCount")] = EncodableValue(direct_mentions);
   item[EncodableValue("isCallWindow")] = EncodableValue(is_call_window);
   ctx->results.push_back(EncodableValue(std::move(item)));
   return TRUE;
@@ -1116,11 +1129,59 @@ EncodableValue NativeBridge::PollSystemNotifications(
         const uint32_t id = notif.Id();
         std::string app_name;
         std::string app_id;
+        std::vector<uint8_t> icon_bytes;
 
         if (auto app_info = notif.AppInfo()) {
           app_id = WideToUtf8(app_info.AppUserModelId().c_str());
           if (auto display = app_info.DisplayInfo()) {
             app_name = WideToUtf8(display.DisplayName().c_str());
+            // Читаем и кэшируем логотип приложения-отправителя (64x64) для показа в острове.
+            const std::string logo_key = app_id.empty() ? app_name : app_id;
+            bool logo_cached = false;
+            if (!logo_key.empty()) {
+              std::lock_guard<std::mutex> lock(app_logo_cache_mutex_);
+              auto it = app_logo_cache_.find(logo_key);
+              if (it != app_logo_cache_.end()) {
+                icon_bytes = it->second;
+                logo_cached = true;
+              }
+            }
+            if (!logo_cached && !logo_key.empty()) {
+              try {
+                using namespace winrt::Windows::Storage::Streams;
+                auto logo_ref =
+                    display.GetLogo(winrt::Windows::Foundation::Size{64.0f, 64.0f});
+                if (logo_ref) {
+                  auto open_op = logo_ref.OpenReadAsync();
+                  if (open_op) {
+                    auto stream = open_op.get();
+                    if (stream) {
+                      const uint64_t raw_size = stream.Size();
+                      if (raw_size > 0 && raw_size <= 512 * 1024) {
+                        Buffer buffer(static_cast<uint32_t>(raw_size));
+                        auto read_op = stream.ReadAsync(
+                            buffer, static_cast<uint32_t>(raw_size),
+                            InputStreamOptions::ReadAhead);
+                        if (read_op) {
+                          auto filled = read_op.get();
+                          if (filled && filled.Length() > 0) {
+                            const uint8_t* ptr = filled.data();
+                            icon_bytes.assign(ptr, ptr + filled.Length());
+                          }
+                        }
+                      }
+                      stream.Close();
+                    }
+                  }
+                }
+              } catch (...) {
+              }
+              std::lock_guard<std::mutex> lock(app_logo_cache_mutex_);
+              if (app_logo_cache_.size() > 64) {
+                app_logo_cache_.clear();
+              }
+              app_logo_cache_[logo_key] = icon_bytes;
+            }
           }
         }
 
@@ -1174,6 +1235,9 @@ EncodableValue NativeBridge::PollSystemNotifications(
         item[EncodableValue("messengerKind")] = EncodableValue(messenger_kind);
         item[EncodableValue("isIncomingCall")] =
             EncodableValue(is_incoming_call);
+        if (!icon_bytes.empty()) {
+          item[EncodableValue("iconBytes")] = EncodableValue(icon_bytes);
+        }
         list.push_back(EncodableValue(std::move(item)));
 
         // Убираем перехваченное уведомление из бокового меню Windows.

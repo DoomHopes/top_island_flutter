@@ -135,6 +135,11 @@ final class AppCompositionRoot {
       onNewAlert: shellController.showMessengerAlert,
       onCallWindowDetected: (kind, title) => notificationsController
           .reportWindowIncomingCall(kind: kind, windowTitle: title),
+      onDiscordDirectMention: (directCount, title) =>
+          notificationsController.reportDiscordDirectFallback(
+        directCount: directCount,
+        windowTitle: title,
+      ),
     );
 
     return AppCompositionRoot._(

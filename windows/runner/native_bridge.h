@@ -14,6 +14,7 @@
 #include <mutex>
 #include <queue>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class Win32Window;
@@ -74,6 +75,10 @@ class NativeBridge {
   std::mutex thumb_cache_mutex_;
   std::string cached_thumb_key_;
   std::vector<uint8_t> cached_thumb_bytes_;
+
+  // Кэш иконок приложений из UserNotificationListener по AppUserModelId.
+  std::mutex app_logo_cache_mutex_;
+  std::unordered_map<std::string, std::vector<uint8_t>> app_logo_cache_;
 
   // Состояние расчёта загрузки CPU и PDH-запроса GPU.
   bool cpu_times_initialized_ = false;

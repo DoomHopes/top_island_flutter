@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:meta/meta.dart';
 
 import 'messenger_alert.dart';
@@ -52,6 +54,7 @@ final class SystemNotification {
     required this.receivedAt,
     this.messengerKind,
     this.isIncomingCall = false,
+    this.iconBytes,
   });
 
   /// Системный идентификатор уведомления Windows.
@@ -77,6 +80,9 @@ final class SystemNotification {
 
   /// Признак входящего голосового/видеозвонка.
   final bool isIncomingCall;
+
+  /// Байты иконки/логотипа приложения-отправителя из Windows (PNG/JPEG), если доступны.
+  final Uint8List? iconBytes;
 
   /// Признак того, что уведомление пришло из Telegram или Discord.
   bool get isFromMessenger => messengerKind != null;
