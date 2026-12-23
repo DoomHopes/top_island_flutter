@@ -14,8 +14,8 @@ add_executable(${BINARY_NAME} WIN32
 
 apply_standard_settings(${BINARY_NAME})
 
-# Включаем C++20 и обработку исключений для C++/WinRT (Windows SMTC).
-target_compile_options(${BINARY_NAME} PRIVATE "/std:c++20" "/EHsc" "/bigobj")
+# Включаем C++20, UTF-8 для кириллицы и обработку исключений для C++/WinRT.
+target_compile_options(${BINARY_NAME} PRIVATE "/std:c++20" "/utf-8" "/EHsc" "/bigobj")
 
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTTER_VERSION_MAJOR}")
