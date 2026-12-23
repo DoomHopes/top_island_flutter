@@ -43,6 +43,7 @@ class NativeBridge {
   std::string CheckNotificationAccessStatus();
   flutter::EncodableValue PollSystemNotifications(bool remove_from_action_center,
                                                   bool only_messengers);
+  void EnsureNotificationEventSubscribed();
 
   // Синхронные Win32-методы.
   flutter::EncodableValue GetActiveAppInfo();
@@ -82,6 +83,8 @@ class NativeBridge {
   PDH_HQUERY gpu_pdh_query_ = nullptr;
   PDH_HCOUNTER gpu_pdh_counter_ = nullptr;
   bool gpu_pdh_primed_ = false;
+
+  std::atomic<bool> notification_event_subscribed_{false};
 };
 
 #endif  // RUNNER_NATIVE_BRIDGE_H_

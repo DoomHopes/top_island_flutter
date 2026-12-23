@@ -39,5 +39,11 @@ final class WindowsSystemNotificationRepository
         await _nativeDataSource.invoke<void>('openNotificationSettings');
     return raw.map((_) {});
   }
+
+  @override
+  Future<Result<void>> restoreWindowsBanners() async {
+    final raw = await _nativeDataSource.invoke<void>('restoreWindowsBanners');
+    return raw.map((_) {});
+  }
 }
 

@@ -26,6 +26,7 @@ class ThemesSettingsTab extends StatelessWidget {
     required this.onResetSound,
     required this.onTestSound,
     required this.onClearMutedSenders,
+    required this.onOpenLogs,
   });
 
   final IslandPalette palette;
@@ -45,6 +46,7 @@ class ThemesSettingsTab extends StatelessWidget {
   final ValueChanged<SoundEffectKind> onResetSound;
   final ValueChanged<SoundEffectKind> onTestSound;
   final VoidCallback onClearMutedSenders;
+  final VoidCallback onOpenLogs;
 
   @override
   Widget build(BuildContext context) {
@@ -234,6 +236,32 @@ class ThemesSettingsTab extends StatelessWidget {
             label: '24-часовой формат часов',
             value: settings.use24HourClock,
             onChanged: onClockFormatChanged,
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: onOpenLogs,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: palette.textPrimary,
+                side: BorderSide(color: palette.border),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                minimumSize: const Size(0, 30),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: Icon(
+                Icons.terminal_rounded,
+                size: 15,
+                color: palette.accent,
+              ),
+              label: const Text(
+                'Открыть логи (Talker)',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              ),
+            ),
           ),
         ],
       ),

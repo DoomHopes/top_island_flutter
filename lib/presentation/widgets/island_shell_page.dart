@@ -6,6 +6,7 @@ import '../controllers/island_shell_controller.dart';
 import 'alert_banner_view.dart';
 import 'collapsed_pill_view.dart';
 import 'expanded_island_view.dart';
+import 'logs_page.dart';
 
 /// Корневая оболочка динамического острова с пружинной анимацией открытия/закрытия.
 class IslandShellPage extends StatefulWidget {
@@ -147,7 +148,18 @@ class _IslandShellPageState extends State<IslandShellPage> {
               // Каждое состояние держит собственный OverflowBox, чтобы уходящий виджет
               // в AnimatedSwitcher не получал сжатые constraints при сворачивании.
               final Widget activeChild;
-              if (shell.isExpanded) {
+              if (shell.isLogsOpen) {
+                activeChild = _FixedStateViewport(
+                  key: const ValueKey<String>('island_logs'),
+                  width: expandedWidth - 2,
+                  height: expandedHeight - 2,
+                  child: LogsPage(
+                    talker: root.talkerLogger.talker,
+                    palette: palette,
+                    onClose: shell.closeLogs,
+                  ),
+                );
+              } else if (shell.isExpanded) {
                 activeChild = _FixedStateViewport(
                   key: const ValueKey<String>('island_expanded'),
                   width: expandedWidth - 2,

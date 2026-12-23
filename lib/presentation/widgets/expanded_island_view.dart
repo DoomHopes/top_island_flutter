@@ -38,6 +38,7 @@ class ExpandedIslandView extends StatelessWidget {
             doNotDisturb: settings.doNotDisturb,
             notificationsCount: root.notificationsController.count,
             onSelectTab: shell.selectTab,
+            onOpenLogs: shell.openLogs,
             onToggleDnd: root.settingsController.toggleDoNotDisturb,
           ),
           const SizedBox(height: 10),
@@ -60,6 +61,7 @@ class _ExpandedTopBar extends StatelessWidget {
     required this.doNotDisturb,
     required this.notificationsCount,
     required this.onSelectTab,
+    required this.onOpenLogs,
     required this.onToggleDnd,
   });
 
@@ -68,59 +70,74 @@ class _ExpandedTopBar extends StatelessWidget {
   final bool doNotDisturb;
   final int notificationsCount;
   final ValueChanged<IslandTab> onSelectTab;
+  final VoidCallback onOpenLogs;
   final VoidCallback onToggleDnd;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: <Widget>[
-        _TabPillButton(
-          palette: palette,
-          icon: Icons.music_note_rounded,
-          label: 'Главный',
-          selected: activeTab == IslandTab.home,
-          onTap: () => onSelectTab(IslandTab.home),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _TabPillButton(
+                  palette: palette,
+                  icon: Icons.music_note_rounded,
+                  label: 'Главный',
+                  selected: activeTab == IslandTab.home,
+                  onTap: () => onSelectTab(IslandTab.home),
+                ),
+                _TabPillButton(
+                  palette: palette,
+                  icon: Icons.calendar_month_rounded,
+                  label: 'Календарь',
+                  selected: activeTab == IslandTab.calendar,
+                  onTap: () => onSelectTab(IslandTab.calendar),
+                ),
+                _TabPillButton(
+                  palette: palette,
+                  icon: Icons.timer_rounded,
+                  label: 'Таймер',
+                  selected: activeTab == IslandTab.timer,
+                  onTap: () => onSelectTab(IslandTab.timer),
+                ),
+                _TabPillButton(
+                  palette: palette,
+                  icon: Icons.notifications_rounded,
+                  label: 'Уведомления',
+                  selected: activeTab == IslandTab.notifications,
+                  badgeCount: notificationsCount,
+                  onTap: () => onSelectTab(IslandTab.notifications),
+                ),
+                // Вкладка «Заметки» временно скрыта из панели по запросу пользователя.
+                _TabPillButton(
+                  palette: palette,
+                  icon: Icons.bar_chart_rounded,
+                  label: 'Сводка',
+                  selected: activeTab == IslandTab.screenTime,
+                  onTap: () => onSelectTab(IslandTab.screenTime),
+                ),
+                _TabPillButton(
+                  palette: palette,
+                  icon: Icons.palette_rounded,
+                  label: 'Темы',
+                  selected: activeTab == IslandTab.themes,
+                  onTap: () => onSelectTab(IslandTab.themes),
+                ),
+              ],
+            ),
+          ),
         ),
-        _TabPillButton(
+        const SizedBox(width: 6),
+        _LogsQuickButton(
           palette: palette,
-          icon: Icons.calendar_month_rounded,
-          label: 'Календарь',
-          selected: activeTab == IslandTab.calendar,
-          onTap: () => onSelectTab(IslandTab.calendar),
+          onTap: onOpenLogs,
         ),
-        _TabPillButton(
-          palette: palette,
-          icon: Icons.timer_rounded,
-          label: 'Таймер',
-          selected: activeTab == IslandTab.timer,
-          onTap: () => onSelectTab(IslandTab.timer),
-        ),
-        _TabPillButton(
-          palette: palette,
-          icon: Icons.notifications_rounded,
-          label: notificationsCount > 0
-              ? 'Уведомления ($notificationsCount)'
-              : 'Уведомления',
-          selected: activeTab == IslandTab.notifications,
-          badgeCount: notificationsCount,
-          onTap: () => onSelectTab(IslandTab.notifications),
-        ),
-        // Вкладка «Заметки» временно скрыта из панели по запросу пользователя.
-        _TabPillButton(
-          palette: palette,
-          icon: Icons.bar_chart_rounded,
-          label: 'Сводка',
-          selected: activeTab == IslandTab.screenTime,
-          onTap: () => onSelectTab(IslandTab.screenTime),
-        ),
-        _TabPillButton(
-          palette: palette,
-          icon: Icons.palette_rounded,
-          label: 'Темы',
-          selected: activeTab == IslandTab.themes,
-          onTap: () => onSelectTab(IslandTab.themes),
-        ),
-        const Spacer(),
+        const SizedBox(width: 6),
         _DndQuickButton(
           palette: palette,
           enabled: doNotDisturb,
@@ -217,6 +234,39 @@ class _TabPillButton extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LogsQuickButton extends StatelessWidget {
+  const _LogsQuickButton({
+    required this.palette,
+    required this.onTap,
+  });
+
+  final IslandPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Логи (Talker)',
+      child: Material(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Icon(
+              Icons.terminal_rounded,
+              size: 14,
+              color: palette.textSecondary,
             ),
           ),
         ),
@@ -356,6 +406,10 @@ class _ActiveTabBody extends StatelessWidget {
           onClearAll: root.notificationsController.clearAll,
           onRefreshAccess: root.notificationsController.refreshAccessStatus,
           onOpenSystemSettings: root.notificationsController.openSystemSettings,
+          isTestBarOpen: shell.isTestNotificationBarOpen,
+          onToggleTestBar: shell.toggleTestNotificationBar,
+          onSendTestNotification:
+              root.notificationsController.triggerTestNotification,
         ),
       IslandTab.notes => NotesTab(
           key: const ValueKey<IslandTab>(IslandTab.notes),
@@ -393,6 +447,7 @@ class _ActiveTabBody extends StatelessWidget {
           onResetSound: settingsCtrl.resetCustomSound,
           onTestSound: settingsCtrl.testSound,
           onClearMutedSenders: settingsCtrl.clearMutedSenders,
+          onOpenLogs: shell.openLogs,
         ),
     };
 

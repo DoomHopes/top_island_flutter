@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/logging/app_logger.dart';
 import '../../domain/entities/messenger_alert.dart';
 import '../../domain/entities/sound_effect_kind.dart';
 import '../../domain/entities/system_notification.dart';
@@ -21,6 +22,8 @@ final class NotificationsController extends ChangeNotifier {
     required this._getCustomSoundPath,
     required this._onNewNotification,
     required this._onIncomingCall,
+    this._onTestNotification,
+    this._logger,
   });
 
   static const int _maxHistory = 30;
@@ -35,6 +38,8 @@ final class NotificationsController extends ChangeNotifier {
   final String? Function(SoundEffectKind kind) _getCustomSoundPath;
   final void Function(SystemNotification notification) _onNewNotification;
   final void Function(SystemNotification call) _onIncomingCall;
+  final void Function(SystemNotification notification)? _onTestNotification;
+  final AppLogger? _logger;
 
   NotificationAccessStatus _accessStatus = const NotificationAccessUnknown();
   List<SystemNotification> _history = const <SystemNotification>[];
@@ -44,7 +49,7 @@ final class NotificationsController extends ChangeNotifier {
   Timer? _pollTimer;
   bool _isPolling = false;
   bool _disposed = false;
-  int _syntheticCallId = -1;
+  int _syntheticId = -1;
 
   /// Текущий статус доступа к `UserNotificationListener`.
   NotificationAccessStatus get accessStatus => _accessStatus;
@@ -83,6 +88,7 @@ final class NotificationsController extends ChangeNotifier {
     final result = await _repository.checkAccessStatus();
     if (_disposed) return;
     _accessStatus = result.valueOrNull ?? const NotificationAccessUnknown();
+    _logger?.info('Статус UserNotificationListener: $_accessStatus');
     notifyListeners();
     if (_accessStatus is NotificationAccessAllowed) {
       await pollOnce();
@@ -115,8 +121,15 @@ final class NotificationsController extends ChangeNotifier {
         if (!_seenIds.add(item.id)) continue;
         // Фильтруем локально замьюченные чаты/каналы.
         if (!item.isIncomingCall && _isMuted(item, mutedLower)) {
+          _logger?.debug(
+            'Уведомление отфильтровано (mute): [${item.appName}] ${item.title}',
+          );
           continue;
         }
+        _logger?.info(
+          'Уведомление #${item.id} [${item.appName} | ${item.appId}] '
+          'call=${item.isIncomingCall}: ${item.title} — ${item.body}',
+        );
         newlyReceived.add(item);
       }
 
@@ -164,7 +177,7 @@ final class NotificationsController extends ChangeNotifier {
       MessengerKind.discord => 'Discord',
     };
     final synthetic = SystemNotification(
-      id: _syntheticCallId--,
+      id: _syntheticId--,
       appName: label,
       appId: kind.name,
       title: label,
@@ -174,6 +187,83 @@ final class NotificationsController extends ChangeNotifier {
       isIncomingCall: true,
     );
     _dispatchIncomingCall(synthetic);
+  }
+
+  /// Отправляет тестовое уведомление выбранного типа для проверки баннера, анимации и звука.
+  void triggerTestNotification(TestNotificationPreset preset) {
+    if (_disposed) return;
+
+    final now = DateTime.now();
+    final SystemNotification synthetic = switch (preset) {
+      TestNotificationPreset.telegram => SystemNotification(
+          id: _syntheticId--,
+          appName: 'Telegram Desktop',
+          appId: 'Telegram.Test',
+          title: 'Тестовый контакт',
+          body: 'Проверка мини-баннера и звука Telegram',
+          receivedAt: now,
+          messengerKind: MessengerKind.telegram,
+        ),
+      TestNotificationPreset.discord => SystemNotification(
+          id: _syntheticId--,
+          appName: 'Discord',
+          appId: 'Discord.Test',
+          title: 'Команда разработки',
+          body: 'Проверка уведомления и звука Discord',
+          receivedAt: now,
+          messengerKind: MessengerKind.discord,
+        ),
+      TestNotificationPreset.system => SystemNotification(
+          id: _syntheticId--,
+          appName: 'Top Island',
+          appId: 'TopIsland.Test',
+          title: 'Тестовое уведомление',
+          body: 'Проверка системного баннера и анимации',
+          receivedAt: now,
+        ),
+      TestNotificationPreset.incomingCall => SystemNotification(
+          id: _syntheticId--,
+          appName: 'Telegram Desktop',
+          appId: 'Telegram.TestCall',
+          title: 'Алексей (Тест)',
+          body: 'Входящий голосовой звонок…',
+          receivedAt: now,
+          messengerKind: MessengerKind.telegram,
+          isIncomingCall: true,
+        ),
+    };
+
+    final kind = synthetic.messengerKind;
+    if (kind != null && !synthetic.isIncomingCall) {
+      _unreadByMessenger[kind] = (_unreadByMessenger[kind] ?? 0) + 1;
+    }
+
+    _history = List<SystemNotification>.unmodifiable(
+      <SystemNotification>[synthetic, ..._history].take(_maxHistory),
+    );
+    _logger?.info(
+      'Тестовое уведомление (${preset.name}): ${synthetic.title} — ${synthetic.body}',
+    );
+    notifyListeners();
+
+    if (_onTestNotification != null) {
+      _onTestNotification(synthetic);
+    } else if (synthetic.isIncomingCall) {
+      _onIncomingCall(synthetic);
+    } else {
+      _onNewNotification(synthetic);
+    }
+
+    final soundKind = synthetic.isIncomingCall
+        ? SoundEffectKind.incomingCall
+        : _soundKindFor(synthetic);
+    unawaited(
+      _soundRepository.play(
+        soundKind,
+        customPath: _getCustomSoundPath(soundKind),
+        loop: synthetic.isIncomingCall,
+      ),
+    );
   }
 
   /// Сбрасывает локальный счётчик непрочитанных при открытии мессенджера.
@@ -236,11 +326,7 @@ final class NotificationsController extends ChangeNotifier {
 
   void _playNotificationSound(SystemNotification notification) {
     if (!_isSoundAllowed()) return;
-    final soundKind = switch (notification.messengerKind) {
-      MessengerKind.telegram => SoundEffectKind.telegramMessage,
-      MessengerKind.discord => SoundEffectKind.discordMessage,
-      null => SoundEffectKind.systemMessage,
-    };
+    final soundKind = _soundKindFor(notification);
     unawaited(
       _soundRepository.play(
         soundKind,
@@ -248,6 +334,14 @@ final class NotificationsController extends ChangeNotifier {
         loop: false,
       ),
     );
+  }
+
+  SoundEffectKind _soundKindFor(SystemNotification notification) {
+    return switch (notification.messengerKind) {
+      MessengerKind.telegram => SoundEffectKind.telegramMessage,
+      MessengerKind.discord => SoundEffectKind.discordMessage,
+      null => SoundEffectKind.systemMessage,
+    };
   }
 
   @override

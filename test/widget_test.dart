@@ -12,6 +12,9 @@ final class _FakeNativeDataSource implements NativeBridgeDataSource {
   final List<String> invokedMethods = <String>[];
 
   @override
+  void setNotificationSignalHandler(VoidCallback? handler) {}
+
+  @override
   Future<Result<T?>> invoke<T>(String method, [Object? arguments]) async {
     invokedMethods.add(method);
     if (method == 'setRunOnStartup' ||
@@ -103,11 +106,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Круг'), findsOneWidget);
 
-    // Переходим на вкладку Уведомления.
+    // Переходим на вкладку Уведомления и проверяем кнопку «Тест».
     await root.notificationsController.refreshAccessStatus();
     root.shellController.selectTab(IslandTab.notifications);
     await tester.pumpAndSettle();
     expect(find.text('Уведомления (0)'), findsOneWidget);
+
+    await tester.tap(find.text('Тест'));
+    await tester.pumpAndSettle();
+    // Встроенная панель не должна вызывать сворачивание острова.
+    expect(root.shellController.isExpanded, isTrue);
+    expect(root.shellController.isTestNotificationBarOpen, isTrue);
+    expect(find.text('Система'), findsOneWidget);
+    expect(find.text('Звонок'), findsOneWidget);
+
+    await tester.tap(find.text('Telegram'));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(root.notificationsController.count, 1);
+    expect(root.shellController.isExpanded, isFalse);
+    expect(find.text('Тестовый контакт'), findsOneWidget);
+    expect(fakeNative.invokedMethods, contains('playSoundEffect'));
+    expect(tester.takeException(), isNull);
+
+    // Сбрасываем тестовый баннер и снова раскрываем остров.
+    root.shellController.dismissBanner();
+    root.shellController.expand(force: true);
+    await tester.pumpAndSettle();
 
     // Переходим на вкладку Темы, меняем пресет и включаем автозапуск.
     root.shellController.selectTab(IslandTab.themes);
@@ -122,6 +147,14 @@ void main() {
     await root.settingsController.setRunOnStartup(true);
     expect(root.settingsController.settings.runOnStartup, isTrue);
     expect(fakeNative.invokedMethods, contains('setRunOnStartup'));
+
+    // Проверяем переход на экран логов Talker по кнопке терминала в верхней панели.
+    await tester.tap(find.byIcon(Icons.terminal_rounded).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Логи Talker'), findsOneWidget);
+    await tester.tap(find.text('Назад'));
+    await tester.pumpAndSettle();
+    expect(root.shellController.isLogsOpen, isFalse);
 
     // Проверяем плавное сворачивание без RenderFlex overflow на промежуточных кадрах.
     root.shellController.scheduleCollapse();

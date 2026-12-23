@@ -18,6 +18,9 @@ class NotificationsTab extends StatelessWidget {
     required this.onClearAll,
     required this.onRefreshAccess,
     required this.onOpenSystemSettings,
+    required this.isTestBarOpen,
+    required this.onToggleTestBar,
+    required this.onSendTestNotification,
   });
 
   final IslandPalette palette;
@@ -30,6 +33,9 @@ class NotificationsTab extends StatelessWidget {
   final VoidCallback onClearAll;
   final VoidCallback onRefreshAccess;
   final VoidCallback onOpenSystemSettings;
+  final bool isTestBarOpen;
+  final VoidCallback onToggleTestBar;
+  final ValueChanged<TestNotificationPreset> onSendTestNotification;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +51,23 @@ class NotificationsTab extends StatelessWidget {
             palette: palette,
             count: notifications.length,
             suppressWindowsActionCenter: suppressWindowsActionCenter,
+            isTestBarOpen: isTestBarOpen,
             onClearAll: onClearAll,
+            onOpenWindowsSettings: onOpenSystemSettings,
+            onToggleTestBar: onToggleTestBar,
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: isTestBarOpen
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _TestNotificationBar(
+                      palette: palette,
+                      onSelect: onSendTestNotification,
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
           const SizedBox(height: 8),
           Expanded(
@@ -97,38 +119,67 @@ class _NotificationsHeader extends StatelessWidget {
     required this.palette,
     required this.count,
     required this.suppressWindowsActionCenter,
+    required this.isTestBarOpen,
     required this.onClearAll,
+    required this.onOpenWindowsSettings,
+    required this.onToggleTestBar,
   });
 
   final IslandPalette palette;
   final int count;
   final bool suppressWindowsActionCenter;
+  final bool isTestBarOpen;
   final VoidCallback onClearAll;
+  final VoidCallback onOpenWindowsSettings;
+  final VoidCallback onToggleTestBar;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: <Widget>[
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              'Уведомления ($count)',
-              style: TextStyle(
-                color: palette.textPrimary,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Уведомления ($count)',
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-            Text(
-              suppressWindowsActionCenter
-                  ? 'Боковое меню Windows очищается автоматически'
-                  : 'Дублируются в боковом меню Windows',
-              style: TextStyle(color: palette.textMuted, fontSize: 10),
-            ),
-          ],
+              Text(
+                suppressWindowsActionCenter
+                    ? 'Чтобы не мигали баннеры ОС — выключите их в Windows'
+                    : 'Дублируются в боковом меню Windows',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: palette.textMuted, fontSize: 10),
+              ),
+            ],
+          ),
         ),
-        const Spacer(),
+        _TestToggleButton(
+          palette: palette,
+          isOpen: isTestBarOpen,
+          onTap: onToggleTestBar,
+        ),
+        const SizedBox(width: 4),
+        Tooltip(
+          message: 'Настройки уведомлений Windows',
+          child: IconButton(
+            onPressed: onOpenWindowsSettings,
+            icon: Icon(
+              Icons.tune_rounded,
+              size: 15,
+              color: palette.textSecondary,
+            ),
+            constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+            padding: EdgeInsets.zero,
+            splashRadius: 13,
+          ),
+        ),
         if (count > 0)
           TextButton.icon(
             onPressed: onClearAll,
@@ -141,6 +192,176 @@ class _NotificationsHeader extends StatelessWidget {
             label: const Text('Очистить', style: TextStyle(fontSize: 11)),
           ),
       ],
+    );
+  }
+}
+
+class _TestToggleButton extends StatelessWidget {
+  const _TestToggleButton({
+    required this.palette,
+    required this.isOpen,
+    required this.onTap,
+  });
+
+  final IslandPalette palette;
+  final bool isOpen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Отправить тестовое уведомление',
+      child: Material(
+        color: isOpen
+            ? palette.accent.withValues(alpha: 0.30)
+            : palette.accent.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            height: 26,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: palette.accent.withValues(alpha: isOpen ? 0.75 : 0.4),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(Icons.bolt_rounded, size: 13, color: palette.accent),
+                const SizedBox(width: 3),
+                Text(
+                  'Тест',
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Встроенная панель выбора тестового уведомления (не создаёт Overlay и не сворачивает остров).
+class _TestNotificationBar extends StatelessWidget {
+  const _TestNotificationBar({
+    required this.palette,
+    required this.onSelect,
+  });
+
+  final IslandPalette palette;
+  final ValueChanged<TestNotificationPreset> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: palette.background.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: _TestPresetChip(
+              palette: palette,
+              icon: Icons.send_rounded,
+              color: const Color(0xFF2AABEE),
+              label: 'Telegram',
+              onTap: () => onSelect(TestNotificationPreset.telegram),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: _TestPresetChip(
+              palette: palette,
+              icon: Icons.forum_rounded,
+              color: const Color(0xFF5865F2),
+              label: 'Discord',
+              onTap: () => onSelect(TestNotificationPreset.discord),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: _TestPresetChip(
+              palette: palette,
+              icon: Icons.notifications_active_rounded,
+              color: palette.accent,
+              label: 'Система',
+              onTap: () => onSelect(TestNotificationPreset.system),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: _TestPresetChip(
+              palette: palette,
+              icon: Icons.call_rounded,
+              color: const Color(0xFF34C759),
+              label: 'Звонок',
+              onTap: () => onSelect(TestNotificationPreset.incomingCall),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TestPresetChip extends StatelessWidget {
+  const _TestPresetChip({
+    required this.palette,
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IslandPalette palette;
+  final IconData icon;
+  final Color color;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: color.withValues(alpha: 0.16),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(icon, size: 13, color: color),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

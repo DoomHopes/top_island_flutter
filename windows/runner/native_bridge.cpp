@@ -555,8 +555,13 @@ void NativeBridge::HandleMethodCall(
   }
 
   if (method == "openNotificationSettings") {
-    ShellExecuteW(nullptr, L"open", L"ms-settings:privacy-notifications",
-                  nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, L"open", L"ms-settings:notifications", nullptr,
+                  nullptr, SW_SHOWNORMAL);
+    result->Success();
+    return;
+  }
+
+  if (method == "restoreWindowsBanners") {
     result->Success();
     return;
   }
@@ -1025,6 +1030,7 @@ std::string NativeBridge::CheckNotificationAccessStatus() {
     const auto status = op.get();
     switch (status) {
       case UserNotificationListenerAccessStatus::Allowed:
+        EnsureNotificationEventSubscribed();
         return "allowed";
       case UserNotificationListenerAccessStatus::Denied:
         return "denied";
@@ -1033,6 +1039,41 @@ std::string NativeBridge::CheckNotificationAccessStatus() {
     }
   } catch (...) {
     return "unspecified";
+  }
+}
+
+void NativeBridge::EnsureNotificationEventSubscribed() {
+  bool expected = false;
+  if (!notification_event_subscribed_.compare_exchange_strong(expected, true)) {
+    return;
+  }
+
+  try {
+    using namespace winrt::Windows::UI::Notifications::Management;
+    auto listener = UserNotificationListener::Current();
+    if (!listener) {
+      notification_event_subscribed_.store(false);
+      return;
+    }
+    listener.NotificationChanged(
+        [this](const UserNotificationListener&,
+               const winrt::Windows::UI::Notifications::
+                   UserNotificationChangedEventArgs& args) {
+          if (destroyed_.load()) {
+            return;
+          }
+          if (args.ChangeKind() ==
+              winrt::Windows::UI::Notifications::
+                  UserNotificationChangedKind::Added) {
+            PostToUiThread([this]() {
+              if (!destroyed_.load() && channel_) {
+                channel_->InvokeMethod("onSystemNotificationSignal", nullptr);
+              }
+            });
+          }
+        });
+  } catch (...) {
+    notification_event_subscribed_.store(false);
   }
 }
 

@@ -14,5 +14,8 @@ abstract interface class SystemNotificationRepository {
 
   /// Открывает системный раздел «Параметры → Конфиденциальность → Уведомления».
   Future<Result<void>> openSystemPermissionSettings();
+
+  /// Восстанавливает системные баннеры Windows (`ShowBanner = 1`) для подавленных приложений.
+  Future<Result<void>> restoreWindowsBanners();
 }
 

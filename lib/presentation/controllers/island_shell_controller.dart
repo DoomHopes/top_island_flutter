@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/logging/app_logger.dart';
 import '../../domain/entities/messenger_alert.dart';
 import '../../domain/entities/system_notification.dart';
 import '../../domain/repositories/fullscreen_detector_repository.dart';
@@ -62,6 +63,7 @@ final class IslandShellController extends ChangeNotifier {
     required this._isAutoHideEnabled,
     required this._isDoNotDisturbEnabled,
     this._onStopRingtone,
+    this._logger,
   });
 
   final WindowControlRepository _windowControlRepository;
@@ -69,6 +71,7 @@ final class IslandShellController extends ChangeNotifier {
   final bool Function() _isAutoHideEnabled;
   final bool Function() _isDoNotDisturbEnabled;
   final VoidCallback? _onStopRingtone;
+  final AppLogger? _logger;
 
   static const List<IslandTab> _tabOrder = <IslandTab>[
     IslandTab.home,
@@ -81,6 +84,8 @@ final class IslandShellController extends ChangeNotifier {
   ];
 
   bool _isExpanded = false;
+  bool _isLogsOpen = false;
+  bool _isTestNotificationBarOpen = false;
   bool _isHiddenByFullscreen = false;
   IslandTab _activeTab = IslandTab.home;
   int _tabSlideDirection = 1;
@@ -94,13 +99,42 @@ final class IslandShellController extends ChangeNotifier {
   Timer? _fullscreenTimer;
   Timer? _collapseDebounce;
   Timer? _bannerAutoDismissTimer;
+  DateTime? _suppressHoverExpandUntil;
   bool _checkingFullscreen = false;
   bool _disposed = false;
 
   String _lastRectSignature = '';
 
   /// Раскрыт ли остров.
-  bool get isExpanded => _isExpanded;
+  bool get isExpanded => _isExpanded || _isLogsOpen;
+
+  /// Открыта ли встроенная панель выбора тестового уведомления.
+  bool get isTestNotificationBarOpen => _isTestNotificationBarOpen;
+
+  /// Переключает видимость встроенной панели тестовых уведомлений.
+  void toggleTestNotificationBar() {
+    _isTestNotificationBarOpen = !_isTestNotificationBarOpen;
+    notifyListeners();
+  }
+
+  /// Открыта ли страница логов Talker.
+  bool get isLogsOpen => _isLogsOpen;
+
+  /// Открывает страницу логов Talker и удерживает остров раскрытым.
+  void openLogs() {
+    _collapseDebounce?.cancel();
+    _isLogsOpen = true;
+    _isExpanded = true;
+    _logger?.debug('Открыт экран логов Talker');
+    notifyListeners();
+  }
+
+  /// Закрывает страницу логов Talker и возвращает в настройки.
+  void closeLogs() {
+    if (!_isLogsOpen) return;
+    _isLogsOpen = false;
+    notifyListeners();
+  }
 
   /// Скрыт ли остров из-за полноэкранного приложения / игры.
   bool get isHiddenByFullscreen => _isHiddenByFullscreen;
@@ -147,19 +181,26 @@ final class IslandShellController extends ChangeNotifier {
   }
 
   /// Раскрывает остров при наведении или клике.
-  void expand() {
+  void expand({bool force = false}) {
+    if (!force &&
+        _suppressHoverExpandUntil != null &&
+        DateTime.now().isBefore(_suppressHoverExpandUntil!)) {
+      return;
+    }
     _collapseDebounce?.cancel();
     if (_isExpanded) return;
     _isExpanded = true;
     notifyListeners();
   }
 
-  /// Планирует сворачивание острова после ухода курсора.
+  /// Планирует сворачивание острова после ухода курсора (не сворачивает при открытых логах).
   void scheduleCollapse() {
+    if (_isLogsOpen) return;
     _collapseDebounce?.cancel();
     _collapseDebounce = Timer(const Duration(milliseconds: 280), () {
-      if (_disposed || !_isExpanded) return;
+      if (_disposed || !_isExpanded || _isLogsOpen) return;
       _isExpanded = false;
+      _isTestNotificationBarOpen = false;
       notifyListeners();
     });
   }
@@ -171,6 +212,7 @@ final class IslandShellController extends ChangeNotifier {
     final newIdx = _tabOrder.indexOf(tab);
     _tabSlideDirection = newIdx >= oldIdx ? 1 : -1;
     _activeTab = tab;
+    _isTestNotificationBarOpen = false;
     notifyListeners();
   }
 
@@ -199,6 +241,29 @@ final class IslandShellController extends ChangeNotifier {
     _showBanner(
       IncomingCallBanner(call),
       duration: const Duration(seconds: 30),
+    );
+  }
+
+  /// Сворачивает остров и показывает тестовый баннер (игнорирует DND для проверки UI).
+  void showTestBanner(SystemNotification notification) {
+    if (_isHiddenByFullscreen) return;
+    _collapseDebounce?.cancel();
+    _isLogsOpen = false;
+    _isTestNotificationBarOpen = false;
+    _isExpanded = false;
+    _suppressHoverExpandUntil = DateTime.now().add(
+      const Duration(milliseconds: 750),
+    );
+    if (notification.isIncomingCall) {
+      _showBanner(
+        IncomingCallBanner(notification),
+        duration: const Duration(seconds: 15),
+      );
+      return;
+    }
+    _showBanner(
+      SystemNotificationBanner(notification),
+      duration: const Duration(milliseconds: 4500),
     );
   }
 
@@ -313,6 +378,11 @@ final class IslandShellController extends ChangeNotifier {
 
       if (!_disposed && shouldHide != _isHiddenByFullscreen) {
         _isHiddenByFullscreen = shouldHide;
+        _logger?.info(
+          shouldHide
+              ? 'Обнаружен полноэкранный режим — остров скрыт'
+              : 'Выход из полноэкранного режима — остров показан',
+        );
         if (shouldHide) {
           _isExpanded = false;
           _activeBanner = null;

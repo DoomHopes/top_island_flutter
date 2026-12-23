@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/logging/app_logger.dart';
 import '../../domain/entities/island_settings.dart';
 import '../../domain/entities/island_theme_config.dart';
 import '../../domain/entities/sound_effect_kind.dart';
@@ -7,6 +8,7 @@ import '../../domain/repositories/dnd_repository.dart';
 import '../../domain/repositories/settings_repository.dart';
 import '../../domain/repositories/sound_repository.dart';
 import '../../domain/repositories/startup_repository.dart';
+import '../../domain/repositories/system_notification_repository.dart';
 import '../theme/island_theme_presets.dart';
 
 /// Контроллер настроек, тем оформления, звуков, автозапуска и режима «Не беспокоить».
@@ -16,12 +18,16 @@ final class SettingsController extends ChangeNotifier {
     required this._dndRepository,
     required this._startupRepository,
     required this._soundRepository,
+    this._systemNotificationRepository,
+    this._logger,
   });
 
   final SettingsRepository _settingsRepository;
   final DndRepository _dndRepository;
   final StartupRepository _startupRepository;
   final SoundRepository _soundRepository;
+  final SystemNotificationRepository? _systemNotificationRepository;
+  final AppLogger? _logger;
 
   IslandSettings _settings = IslandSettings.defaults;
 
@@ -51,6 +57,7 @@ final class SettingsController extends ChangeNotifier {
   Future<void> toggleDoNotDisturb() async {
     final nextValue = !_settings.doNotDisturb;
     _settings = _settings.copyWith(doNotDisturb: nextValue);
+    _logger?.info('Режим DND: ${nextValue ? 'включён' : 'выключен'}');
     if (nextValue) {
       await _soundRepository.stop();
     }
@@ -134,6 +141,12 @@ final class SettingsController extends ChangeNotifier {
   /// Включает или отключает автоматическое удаление перехваченных уведомлений из бокового меню Windows.
   Future<void> setSuppressWindowsActionCenter(bool value) async {
     _settings = _settings.copyWith(suppressWindowsActionCenter: value);
+    _logger?.info(
+      'Очистка бокового меню и баннеров Windows: ${value ? 'вкл' : 'выкл'}',
+    );
+    if (!value) {
+      await _systemNotificationRepository?.restoreWindowsBanners();
+    }
     notifyListeners();
     await _settingsRepository.saveSettings(_settings);
   }

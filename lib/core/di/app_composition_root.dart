@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../logging/talker_app_logger.dart';
 import '../../data/datasources/local_json_storage_datasource.dart';
 import '../../data/datasources/windows_native_datasource.dart';
 import '../../data/repositories/local_notes_repository.dart';
@@ -29,6 +30,7 @@ import '../../presentation/controllers/timer_controller.dart';
 /// Композиционный корень (DI): связывает слои data и presentation через абстракции.
 final class AppCompositionRoot {
   AppCompositionRoot._({
+    required this.talkerLogger,
     required this.settingsController,
     required this.shellController,
     required this.mediaController,
@@ -46,8 +48,11 @@ final class AppCompositionRoot {
   factory AppCompositionRoot.create({
     NativeBridgeDataSource? nativeDataSource,
     JsonStorageDataSource? storageDataSource,
+    TalkerAppLogger? logger,
   }) {
-    final native = nativeDataSource ?? WindowsNativeDataSource();
+    final talkerLogger = logger ?? TalkerAppLogger();
+    final native =
+        nativeDataSource ?? WindowsNativeDataSource(logger: talkerLogger);
     final storage = storageDataSource ?? LocalJsonStorageDataSource();
 
     final settingsRepo = LocalSettingsRepository(storage);
@@ -71,6 +76,8 @@ final class AppCompositionRoot {
       dndRepository: dndRepo,
       startupRepository: startupRepo,
       soundRepository: soundRepo,
+      systemNotificationRepository: systemNotifRepo,
+      logger: talkerLogger,
     );
 
     late final IslandShellController shellController;
@@ -80,6 +87,7 @@ final class AppCompositionRoot {
       isAutoHideEnabled: () => settingsController.settings.autoHideInFullscreen,
       isDoNotDisturbEnabled: () => settingsController.settings.doNotDisturb,
       onStopRingtone: () => unawaited(soundRepo.stop()),
+      logger: talkerLogger,
     );
 
     final mediaController = MediaController(mediaRepo);
@@ -106,6 +114,11 @@ final class AppCompositionRoot {
       getCustomSoundPath: settingsController.customSoundPathFor,
       onNewNotification: shellController.showSystemNotification,
       onIncomingCall: shellController.showIncomingCall,
+      onTestNotification: shellController.showTestBanner,
+      logger: talkerLogger,
+    );
+    native.setNotificationSignalHandler(
+      () => unawaited(notificationsController.pollOnce()),
     );
     final systemMetricsController = SystemMetricsController(systemMetricsRepo);
     final screenTimeController = ScreenTimeController(
@@ -124,6 +137,7 @@ final class AppCompositionRoot {
     );
 
     return AppCompositionRoot._(
+      talkerLogger: talkerLogger,
       settingsController: settingsController,
       shellController: shellController,
       mediaController: mediaController,
@@ -138,6 +152,7 @@ final class AppCompositionRoot {
     );
   }
 
+  final TalkerAppLogger talkerLogger;
   final SettingsController settingsController;
   final IslandShellController shellController;
   final MediaController mediaController;
@@ -152,6 +167,7 @@ final class AppCompositionRoot {
 
   /// Инициализирует сохранённые настройки и запускает фоновые сервисы.
   Future<void> initialize() async {
+    talkerLogger.info('Запуск Top Island...');
     await settingsController.initialize();
     await notesController.initialize();
     shellController.start();
@@ -160,6 +176,7 @@ final class AppCompositionRoot {
     unawaited(notificationsController.initialize());
     unawaited(screenTimeController.start());
     messengerAlertController.startPolling();
+    talkerLogger.info('Все сервисы Top Island инициализированы');
   }
 
   /// Корректно освобождает все контроллеры и таймеры.

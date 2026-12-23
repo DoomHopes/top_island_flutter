@@ -2,6 +2,14 @@ import 'package:meta/meta.dart';
 
 import 'messenger_alert.dart';
 
+/// Тип тестового уведомления для ручной проверки анимации, баннера и звука.
+enum TestNotificationPreset {
+  telegram,
+  discord,
+  system,
+  incomingCall,
+}
+
 /// Статус доступа приложения к системным уведомлениям Windows (`UserNotificationListener`).
 @immutable
 sealed class NotificationAccessStatus {

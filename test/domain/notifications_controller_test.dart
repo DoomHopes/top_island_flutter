@@ -34,6 +34,11 @@ final class _FakeSystemNotificationRepository
   Future<Result<void>> openSystemPermissionSettings() async {
     return const Success<void>(null);
   }
+
+  @override
+  Future<Result<void>> restoreWindowsBanners() async {
+    return const Success<void>(null);
+  }
 }
 
 final class _FakeSoundRepository implements SoundRepository {
@@ -200,6 +205,42 @@ void main() {
       final playedBeforeDnd = soundRepo.played.length;
       await controller.pollOnce();
       expect(soundRepo.played.length, playedBeforeDnd);
+
+      // Тестовое уведомление срабатывает даже при включённом DND и играет нужный звук.
+      final testPreviews = <SystemNotification>[];
+      final testController = NotificationsController(
+        repository: repo,
+        soundRepository: soundRepo,
+        shouldRemoveFromActionCenter: () => true,
+        onlyMessengers: () => true,
+        isBannerAllowed: () => false,
+        isSoundAllowed: () => false,
+        getMutedSenders: () => const <String>[],
+        getCustomSoundPath: (_) => null,
+        onNewNotification: shownBanners.add,
+        onIncomingCall: shownCalls.add,
+        onTestNotification: testPreviews.add,
+      );
+      addTearDown(testController.dispose);
+
+      testController.triggerTestNotification(TestNotificationPreset.telegram);
+      expect(testController.history.length, 1);
+      expect(testController.unreadCountFor(MessengerKind.telegram), 1);
+      expect(testPreviews.last.messengerKind, MessengerKind.telegram);
+      expect(soundRepo.played.last, (SoundEffectKind.telegramMessage, false));
+
+      testController.triggerTestNotification(TestNotificationPreset.discord);
+      expect(testController.unreadCountFor(MessengerKind.discord), 1);
+      expect(soundRepo.played.last, (SoundEffectKind.discordMessage, false));
+
+      testController.triggerTestNotification(TestNotificationPreset.system);
+      expect(testPreviews.last.messengerKind, isNull);
+      expect(soundRepo.played.last, (SoundEffectKind.systemMessage, false));
+
+      testController
+          .triggerTestNotification(TestNotificationPreset.incomingCall);
+      expect(testPreviews.last.isIncomingCall, isTrue);
+      expect(soundRepo.played.last, (SoundEffectKind.incomingCall, true));
     });
   });
 }
